@@ -1,5 +1,11 @@
 # Stream-HLS
 
+> **Branch `recurrence-aware`:** this fork adds recurrence-aware scheduling (RecMII in the
+> cost model, tree-first reduction code generation, partial accumulators chosen by the
+> optimizer, calibration and synthesis feedback). See
+> [RECURRENCE_AWARE.md](RECURRENCE_AWARE.md) for what changed, where the code is, and how to
+> run it. The rest of this README is the original Stream-HLS documentation.
+
 ![Stream-HLS](framework.png)
 
 Stream-HLS is a novel framework designed to simplify the development of customized hardware circuits for software applications using high-level synthesis (HLS). Traditional HLS approaches often require significant expertise in hardware design and frameworks, making the process non-trivial. Stream-HLS takes PyTorch or C/C++ code and automatically generates a streaming dataflow design in HLS optimized for a target FPGA.

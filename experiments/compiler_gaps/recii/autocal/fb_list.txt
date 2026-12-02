@@ -1,0 +1,12 @@
+polybench/streamhls/9024_DSPs/opt5/atax
+polybench/streamhls/2560_DSPs/opt5/atax
+polybench/streamhls/220_DSPs/opt5/atax
+polybench/streamhls/2560_DSPs/opt3/gesummv
+polybench/streamhls/2560_DSPs/opt3/bicg
+polybench/streamhls/2560_DSPs/opt3/atax
+polybench/streamhls/2560_DSPs/opt3/mvt
+polybench/streamhls/2560_DSPs/opt3/gemm
+polybench/streamhls/2560_DSPs/opt3/k2mm
+polybench/streamhls/2560_DSPs/opt3/k3mm
+polybench/streamhls/2560_DSPs/opt5/k3mm
+transformers/opt5/FeedForward
