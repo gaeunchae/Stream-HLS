@@ -860,6 +860,89 @@ namespace {
 //   };
 // }
 
+/*
+StoreLoadStore: an accumulator that is initialized by one node and
+read-modify-written by another, with no later reader (e.g. the running max of
+argmax, whose value is only needed for the compare). StoreLoadStoreLoad needs a
+final load and so leaves it shared by two nodes. Same rewrite without the
+final copy:
+
+for i in I                      for i in I
+  buff[i] = init                  buff[i] = init
+for i in I              ==>     for i in I
+  for j in J                      for j in J
+    val = buff[i]                   if(j == 0) newBuff1[i] = buff[i]
+    buff[i] = f(val)                val = newBuff1[i]
+                                    newBuff1[i] = f(val)
+*/
+namespace {
+  struct StoreLoadStore : public OpRewritePattern<memref::AllocOp> {
+    using OpRewritePattern<memref::AllocOp>::OpRewritePattern;
+    LogicalResult matchAndRewrite(
+      memref::AllocOp allocOp,
+      PatternRewriter &rewriter
+    ) const override {
+      auto memRef = allocOp.getResult();
+      auto context = rewriter.getContext();
+      SmallVector<AffineLoadOp, 4> loadOps;
+      SmallVector<AffineStoreOp, 4> storeOps;
+      for(auto user : memRef.getUsers()){
+        if(auto loadOp = dyn_cast<AffineLoadOp>(user))
+          loadOps.push_back(loadOp);
+        else if(auto storeOp = dyn_cast<AffineStoreOp>(user))
+          storeOps.push_back(storeOp);
+        else
+          return failure();
+      }
+      if(storeOps.size() != 2 || loadOps.size() != 1)
+        return failure();
+      auto loopLoadOp = loadOps[0];
+      AffineStoreOp loopStoreOp, initStoreOp;
+      for(auto st : storeOps){
+        if(st->getBlock() == loopLoadOp->getBlock()) loopStoreOp = st;
+        else initStoreOp = st;
+      }
+      if(!loopStoreOp || !initStoreOp || isa<AffineIfOp>(initStoreOp->getParentOp()))
+        return failure();
+      // the init must be in an earlier, separate loop nest
+      auto initRoot = initStoreOp->getParentOfType<AffineForOp>();
+      auto loopRoot = loopLoadOp->getParentOfType<AffineForOp>();
+      if(!initRoot || !loopRoot)
+        return failure();
+      while(auto p = initRoot->getParentOfType<AffineForOp>()) initRoot = p;
+      while(auto p = loopRoot->getParentOfType<AffineForOp>()) loopRoot = p;
+      if(initRoot == loopRoot || !initRoot->isBeforeInBlock(loopRoot))
+        return failure();
+      if(loopStoreOp.getAffineMap() != loopLoadOp.getAffineMap() ||
+         loopStoreOp.getMapOperands() != loopLoadOp.getMapOperands())
+        return failure();
+      AccessInfo loopLoadInfo(loopLoadOp);
+      if(failed(loopLoadInfo.getAllInfo(context)) || loopLoadInfo.ifExprs.empty())
+        return failure();
+      auto loc = rewriter.getUnknownLoc();
+      rewriter.setInsertionPoint(allocOp);
+      auto newAllocOp1 = rewriter.create<memref::AllocOp>(
+        loc, allocOp.getType().cast<MemRefType>(), allocOp.getAlignmentAttr());
+      rewriter.setInsertionPoint(loopLoadOp);
+      auto ifCondition = IntegerSet::get(loopLoadInfo.ifExprs.size(), 0,
+                                         loopLoadInfo.ifExprs, loopLoadInfo.ifEqFlags);
+      auto ifOp = rewriter.create<AffineIfOp>(loc, ifCondition, loopLoadInfo.ifOperands, false);
+      rewriter.setInsertionPoint(loopLoadOp);
+      auto newLoadOp = rewriter.create<AffineLoadOp>(
+        loc, newAllocOp1.getMemref(), loopLoadOp.getAffineMap(), loopLoadOp.getMapOperands());
+      rewriter.replaceAllUsesWith(loopLoadOp.getResult(), newLoadOp.getResult());
+      auto terminator = ifOp.getThenBlock()->getTerminator();
+      loopLoadOp->moveBefore(terminator);
+      rewriter.setInsertionPoint(terminator);
+      rewriter.create<AffineStoreOp>(
+        loc, loopLoadOp.getResult(), newAllocOp1.getMemref(),
+        loopLoadOp.getAffineMap(), loopLoadOp.getMapOperands());
+      loopStoreOp.setMemRef(newAllocOp1.getMemref());
+      return success();
+    }
+  };
+}
+
 namespace {
 struct ConvertToSingleProducerSingleConsumer
     : public ConvertToSingleProducerSingleConsumerBase<ConvertToSingleProducerSingleConsumer> {
@@ -880,6 +963,10 @@ struct ConvertToSingleProducerSingleConsumer
 
     patterns.clear();
     patterns.add<StoreLoadStoreLoad>(context);
+    (void)applyPatternsAndFoldGreedily(func, std::move(patterns));
+
+    patterns.clear();
+    patterns.add<StoreLoadStore>(context);
     (void)applyPatternsAndFoldGreedily(func, std::move(patterns));
 
   }

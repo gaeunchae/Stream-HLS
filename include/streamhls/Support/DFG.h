@@ -1,3 +1,4 @@
+#include <map>
 #include "mlir/Analysis/FlatLinearValueConstraints.h"
 #include "mlir/Analysis/Presburger/IntegerRelation.h"
 #include "mlir/Analysis/Presburger/Matrix.h"
@@ -116,6 +117,9 @@ public:
   struct NodeInfo{
     SmallVector<unsigned> permutation;
     unsigned II = 0;
+    // II as it appears in the AMPL model: a number, or the name of the
+    // recurrence-bounded II variable (STREAMHLS_RECII != 0, tiled models).
+    std::string IIExpr;
     unsigned tripCount = 0;
     // incoming edges
     DenseMap<AffineLoadOp, EdgeInfo> loadsMap;
@@ -132,6 +136,16 @@ public:
     uint64_t tripCount = 0;
 
     bool isReduction = false;
+
+    // Loop-carried accumulations (load -> op -> store to the same element) in
+    // the node's loop band, used for the recurrence bound RecMII = ceil(L / D).
+    struct RecInfo {
+      unsigned opLat = 0;               // latency of one accumulation op
+      bool isAdd = false;               // addf (partial accumulators apply)
+      SmallVector<unsigned> redLoops;   // band indices not used by the store index
+    };
+    SmallVector<RecInfo, 1> recs;
+    SmallVector<uint64_t, 4> loopTrips; // trip count of each band loop (original order)
 
     uint64_t DSP_factor = 0;
 
@@ -158,6 +172,11 @@ public:
     int maxPermIdx = -1;
 
     SmallVector<unsigned, 4> tilingFactors;
+    // partial accumulators chosen by the solver (rp<id>, STREAMHLS_RECII_P);
+    // attached to the pipelined loop as `hls.partials` for the code generator
+    unsigned partials = 1;
+    // recurrence-bounded II per permutation from the solver (ii<id>_<perm>)
+    std::map<unsigned, uint64_t> solII;
 
     // int startTime = -1;
     // // int firstOutputTime = -1;

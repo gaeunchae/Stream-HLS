@@ -69,6 +69,22 @@ def RemoveLoopsOfUnitIter : Pass<"streamhls-remove-loops-of-unit-iter", "func::F
   let dependentDialects = ["mlir::streamhls::dataflow::DataflowDialect"];
 }
 
+def TreeFirstReduction : Pass<"streamhls-tree-first-reduction", "func::FuncOp"> {
+  let summary = "Sum unrolled reduction lanes in a tree before the loop-carried accumulator update";
+  let constructor = "mlir::streamhls::createTreeFirstReductionPass()";
+  let dependentDialects = ["mlir::streamhls::dataflow::DataflowDialect", "mlir::arith::ArithDialect"];
+  let options = [
+    Option<"partialLatency", "partial-latency", "unsigned", /*default=*/"0",
+           "Latency of one accumulation on the loop-carried path; when the recurrence distance D is smaller, split the accumulator into P partial accumulators (0 = off)">,
+    Option<"maxPartials", "max-partials", "unsigned", /*default=*/"16",
+           "Largest number of partial accumulators">,
+    Option<"partialThreshold", "partial-threshold", "unsigned", /*default=*/"8",
+           "Use partial accumulators only when the recurrence distance D is below this (tree-first reaches II=1 from D=8 in Vitis HLS 2025.1)">,
+    Option<"depPragma", "dep-pragma", "bool", /*default=*/"true",
+           "Mark partial accumulators with their true dependence distance (HLS dependence pragma); HLS cannot derive it once the accumulator is partitioned across lanes (measured II 6 -> 1)">
+  ];
+}
+
 def ConvertToSingleProducerSingleConsumer : Pass<"streamhls-convert-to-single-producer-single-consumer", "func::FuncOp"> {
   let summary = "Convert to single producer single consumer";
   let constructor = "mlir::streamhls::createConvertToSingleProducerSingleConsumerPass()";

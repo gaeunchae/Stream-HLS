@@ -1,0 +1,5 @@
+subset,n,original_geomean_err,original_max_err,recmii_geomean_err,recmii_max_err,original_within10pct,recmii_within10pct
+all,67,1.275,4.02,1.049,2.63,53,61
+Opt3,10,3.484,4.02,1.091,1.24,,
+Opt4,9,1.253,2.96,1.034,1.08,,
+Opt5,27,1.055,2.16,1.066,2.63,,

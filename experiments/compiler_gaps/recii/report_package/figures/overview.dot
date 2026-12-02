@@ -1,0 +1,28 @@
+digraph G {
+  rankdir=TB; nodesep=0.25; ranksep=0.28; fontname="Helvetica";
+  node [shape=box, style="rounded,filled", fillcolor="#ffffff", color="#666666", fontname="Helvetica", fontsize=10, margin="0.12,0.05"];
+  edge [color="#666666", arrowsize=0.6, fontname="Helvetica", fontsize=8.5];
+
+  input [label="PyTorch / C kernel\n(linalg MLIR)", fillcolor="#f2f2f2"];
+  subgraph cluster_c {
+    label="Stream-HLS compiler (streamhls-opt, kernel pipeline)"; fontsize=10; color="#999999"; style="rounded";
+    lower [label="lowering to affine loops"];
+    dfg [label="dataflow graph + recurrence analysis\n(accumulations, reduction loops, U, D)"];
+    minlp [label="MINLP cost model (AMPL)\nnode latency with RecMII: ii·D·P ≥ L(form, U, D)\npermutation · tiling · partial accumulators P\npadding kk = ⌈x/P⌉ · DSP budget", fillcolor="#e8f1fc", color="#257de0"];
+    solve [label="Gurobi solve"];
+    apply [label="apply: loop permutation + tiling\nattach hls.partials (P), hls.dfg_node\nprint recii-node {pred II, P, U, D, L}"];
+    df [label="dataflow conversion (FIFOs, tasks)"];
+    tf [label="TreeFirstReduction pass\nproducts summed as a tree, one add on the recurrence\nstrip-mine r* = kk·P + p, P partials + merge\naccumulator contraction, dependence distance P·D", fillcolor="#fde9df", color="#f47230"];
+    emit [label="EmitVivadoHLS: HLS C++ + pragmas\n(expression_balance off, dependence inter distance)"];
+    lower -> dfg -> minlp -> solve -> apply -> df -> tf -> emit;
+  }
+  hls [label="Vitis HLS 2025.1\ncsynth / cosim", fillcolor="#f2f2f2"];
+  cal [label="streamhls_calibrate.py (once per HLS version / part / clock)\nprobe kernels → TreeFirstReduction + emitter → csynth → fit L rules", fillcolor="#e6f7f3", color="#00b894"];
+  fb [label="feedback4.py (per design)\ncompare node II (csynth) with prediction\n→ per-node / per-point corrections, P caps on resource overflow\n+ optimistic exploration", fillcolor="#e6f7f3", color="#00b894"];
+
+  input -> lower;
+  emit -> hls;
+  cal -> minlp [label=" calibration JSON\n (STREAMHLS_RECII_CALIB)"];
+  hls -> fb [label=" achieved II, cycles,\n DSP / BRAM"];
+  fb -> minlp [label=" STREAMHLS_RECII_NODE_ADJ\n re-solve until consistent", style=dashed];
+}

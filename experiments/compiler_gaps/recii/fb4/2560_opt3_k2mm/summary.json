@@ -1,0 +1,431 @@
+{
+ "rel": "polybench/streamhls/2560_DSPs/opt3/k2mm",
+ "history": [
+  {
+   "tag": "it0",
+   "kind": "calibrated",
+   "pred": 95070.0,
+   "csynth": 95186,
+   "dsp": 2534,
+   "bram": 320,
+   "lut": 208491,
+   "model_dsp": "2560",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 3,
+     "x": 38
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 7,
+     "D": 1,
+     "L": 16,
+     "kk": 2,
+     "x": 30
+    }
+   ],
+   "adj": {},
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k2mm/it0/polybench/streamhls/2560_DSPs/opt3/k2mm/hls/src/k2mm.cpp"
+  },
+  {
+   "tag": "explore0",
+   "kind": "optimistic",
+   "pred": 39642.0,
+   "csynth": 158529,
+   "dsp": 1056,
+   "bram": 320,
+   "lut": 104358,
+   "model_dsp": "2520",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node2",
+     "pred": 5,
+     "meas": 4,
+     "form": "partial",
+     "P": 4,
+     "U": 10,
+     "D": 1,
+     "L": 20,
+     "kk": 5,
+     "x": 19
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 4,
+     "meas": 2,
+     "form": "partial",
+     "P": 4,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 11,
+     "x": 42
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    },
+    "1": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k2mm/explore0/polybench/streamhls/2560_DSPs/opt3/k2mm/hls/src/k2mm.cpp"
+  },
+  {
+   "tag": "it1",
+   "kind": "calibrated",
+   "pred": 74231.0,
+   "csynth": 217633,
+   "dsp": 1934,
+   "bram": 360,
+   "lut": 160041,
+   "model_dsp": "2360",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 16,
+     "kk": 2,
+     "x": 19
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 3,
+     "form": "partial",
+     "P": 2,
+     "U": 2,
+     "D": 1,
+     "L": 0,
+     "kk": 53,
+     "x": 105
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": -8,
+     "points": []
+    },
+    "1": {
+     "single": 0,
+     "partial": -4,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k2mm/it1/polybench/streamhls/2560_DSPs/opt3/k2mm/hls/src/k2mm.cpp"
+  },
+  {
+   "tag": "it2",
+   "kind": "calibrated",
+   "pred": 75307.0,
+   "csynth": 215567,
+   "dsp": 1935,
+   "bram": 360,
+   "lut": 182077,
+   "model_dsp": "2460",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 16,
+     "kk": 2,
+     "x": 19
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 3,
+     "form": "partial",
+     "P": 2,
+     "U": 1,
+     "D": 1,
+     "L": 2,
+     "kk": 105,
+     "x": 210
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": -2,
+     "points": [
+      {
+       "P": 4,
+       "lvl": 3,
+       "delta": -6
+      }
+     ]
+    },
+    "1": {
+     "single": 0,
+     "partial": -4,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k2mm/it2/polybench/streamhls/2560_DSPs/opt3/k2mm/hls/src/k2mm.cpp"
+  },
+  {
+   "tag": "it3",
+   "kind": "calibrated",
+   "pred": 76062.0,
+   "csynth": 152181,
+   "dsp": 2074,
+   "bram": 360,
+   "lut": 180906,
+   "model_dsp": "2500",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node2",
+     "pred": 1,
+     "meas": 2,
+     "form": "partial",
+     "P": 4,
+     "U": 2,
+     "D": 1,
+     "L": 4,
+     "kk": 24,
+     "x": 95
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 7,
+     "D": 1,
+     "L": 14,
+     "kk": 2,
+     "x": 30
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": -2,
+     "points": [
+      {
+       "P": 2,
+       "lvl": 0,
+       "delta": 3
+      },
+      {
+       "P": 4,
+       "lvl": 3,
+       "delta": -6
+      }
+     ]
+    },
+    "1": {
+     "single": 0,
+     "partial": -4,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k2mm/it3/polybench/streamhls/2560_DSPs/opt3/k2mm/hls/src/k2mm.cpp"
+  },
+  {
+   "tag": "it4",
+   "kind": "calibrated",
+   "pred": 84541.0,
+   "csynth": 84622,
+   "dsp": 1939,
+   "bram": 240,
+   "lut": 155703,
+   "model_dsp": "2550",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 16,
+     "kk": 2,
+     "x": 19
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 2,
+     "meas": 2,
+     "form": "partial",
+     "P": 4,
+     "U": 7,
+     "D": 1,
+     "L": 8,
+     "kk": 8,
+     "x": 30
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": -2,
+     "points": [
+      {
+       "P": 2,
+       "lvl": 0,
+       "delta": 3
+      },
+      {
+       "P": 4,
+       "lvl": 3,
+       "delta": -6
+      }
+     ]
+    },
+    "1": {
+     "single": 0,
+     "partial": -4,
+     "points": [
+      {
+       "P": 4,
+       "lvl": 1,
+       "delta": 1
+      }
+     ]
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k2mm/it4/polybench/streamhls/2560_DSPs/opt3/k2mm/hls/src/k2mm.cpp"
+  }
+ ],
+ "final": {
+  "tag": "it4",
+  "kind": "calibrated",
+  "pred": 84541.0,
+  "csynth": 84622,
+  "dsp": 1939,
+  "bram": 240,
+  "lut": 155703,
+  "model_dsp": "2550",
+  "nodes": [
+   {
+    "node": 1,
+    "func": "node2",
+    "pred": 1,
+    "meas": 1,
+    "form": "partial",
+    "P": 16,
+    "U": 10,
+    "D": 1,
+    "L": 16,
+    "kk": 2,
+    "x": 19
+   },
+   {
+    "node": 0,
+    "func": "node3",
+    "pred": 2,
+    "meas": 2,
+    "form": "partial",
+    "P": 4,
+    "U": 7,
+    "D": 1,
+    "L": 8,
+    "kk": 8,
+    "x": 30
+   }
+  ],
+  "adj": {
+   "0": {
+    "single": 0,
+    "partial": -2,
+    "points": [
+     {
+      "P": 2,
+      "lvl": 0,
+      "delta": 3
+     },
+     {
+      "P": 4,
+      "lvl": 3,
+      "delta": -6
+     }
+    ]
+   },
+   "1": {
+    "single": 0,
+    "partial": -4,
+    "points": [
+     {
+      "P": 4,
+      "lvl": 1,
+      "delta": 1
+     }
+    ]
+   }
+  },
+  "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k2mm/it4/polybench/streamhls/2560_DSPs/opt3/k2mm/hls/src/k2mm.cpp"
+ },
+ "adj": {
+  "0": {
+   "single": 0,
+   "partial": -2,
+   "points": [
+    {
+     "P": 2,
+     "lvl": 0,
+     "delta": 3
+    },
+    {
+     "P": 4,
+     "lvl": 3,
+     "delta": -6
+    }
+   ]
+  },
+  "1": {
+   "single": 0,
+   "partial": -4,
+   "points": [
+    {
+     "P": 4,
+     "lvl": 1,
+     "delta": 1
+    }
+   ]
+  }
+ }
+}

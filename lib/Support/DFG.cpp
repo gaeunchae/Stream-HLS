@@ -14,7 +14,12 @@
 #include <random>
 #include <chrono>
 #include <ctime>
+#include <fstream>
+#include <set>
+#include <map>
 #include "streamhls/Support/DFG.h"
+#include "llvm/Support/JSON.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "streamhls/Support/AffineMemAccess.h"
 #include "streamhls/Support/Utils.h"
 // #include "gurobi_c++.h"
@@ -1301,9 +1306,16 @@ static OperationName getOpsBetweenLoadAndStore(
   }
   if(opsBetweenLoadAndStore.size() == 1){
     return opsBetweenLoadAndStore[0]->getName();
-  }else{
-    assert(false && "opsBetweenLoadAndStore.size() != 1");
   }
+  // Multi-value recurrence (e.g. argmax: the running max feeds both a compare
+  // and the max itself). The original code asserted a single user here; use
+  // the op that produces the stored value when it reads the load directly.
+  if(auto def = storeOp.getValueToStore().getDefiningOp())
+    for(auto user : opsBetweenLoadAndStore)
+      if(user == def)
+        return def->getName();
+  assert(!opsBetweenLoadAndStore.empty() && "accumulator load has no users");
+  return opsBetweenLoadAndStore[0]->getName();
 }
 
 static bool isReductionLoop(AffineForOp forOp){
@@ -1478,6 +1490,353 @@ static uint64_t getForLoopII(AffineForOp forOp, SmallVectorImpl<unsigned>&permMa
   getLoopBandFromOutermost(newRoot, band);
   return II;
 }
+
+//===----------------------------------------------------------------------===//
+// Recurrence bound (RecMII) for the cost model.
+//
+// STREAMHLS_RECII selects the II model:
+//   0 (default) original rule: II = 4 if the update is an addf whose store
+//               index does not use the innermost loop, else 1 (2 for non-addf).
+//   1           RecMII for the current code generator. The U unrolled
+//               reduction lanes and the accumulator are summed as a balanced
+//               tree over U+1 leaves (Vitis HLS reassociation), so the
+//               loop-carried path holds L = lat * ceil(log2(U+1)) cycles.
+//   2           RecMII for tree-first code generation (products summed first,
+//               one op on the loop-carried path): L = lat.
+// D = number of pipeline iterations between two updates of one accumulator
+//   = product of the tile-loop trip counts inside the innermost iterating
+//     reduction loop (1 if that loop is innermost).
+// II = max(1, ceil(L / D)).
+// STREAMHLS_RECII_CALIB  calibration file written by streamhls-calibrate
+//                        (tools/streamhls-calibrate): measured loop-carried
+//                        latencies of the code generator's own forms for one
+//                        (HLS version, part, clock). Used when set; the knobs
+//                        below override single values for experiments.
+// STREAMHLS_RECII_LAT    latency of one addf on the recurrence (default 4).
+// STREAMHLS_RECII_PLAT   loop-carried latency with partial accumulators (P > 1:
+//                        the accumulator lives in memory; default = LAT).
+// STREAMHLS_RECII_PLVL   P > 1: extra latency per level of the U-input reduction
+//                        tree (default 0); STREAMHLS_RECII_GEXTRA: extra latency
+//                        of a guarded last pass (P does not divide the trip).
+// STREAMHLS_RECII_MEMLAT extra latency when D >= 2 (default 0):
+//                        L = lat * levels + MEMLAT * [D >= 2].
+// STREAMHLS_FIX_SOLUTION file with `name = value` lines (b*/u* variables, as
+//                        dumped to <model>.mod.out by the solver calls); they
+//                        are fixed before solving, to score a given design.
+//===----------------------------------------------------------------------===//
+static int envInt(const char *name, int dflt) {
+  const char *e = getenv(name);
+  return (e && *e) ? atoi(e) : dflt;
+}
+static int recModel() { return envInt("STREAMHLS_RECII", 0); }
+
+// Calibration file (JSON): {"model": {"chain_add_lat": .., "tree_lat": ..,
+// "partial_lat": .., "pmax": ..}, ...}. Missing entries stay 0 (unset).
+struct RecCalib {
+  bool loaded = false;
+  unsigned chainLat = 0, treeLat = 0, memLat = 0, partialLat = 0, partialLvlLat = 0, guardExtra = 0, pmax = 0;
+};
+static const RecCalib &recCalib() {
+  static const RecCalib calib = [] {
+    RecCalib c;
+    const char *path = getenv("STREAMHLS_RECII_CALIB");
+    if (!path || !*path) return c;
+    auto buf = llvm::MemoryBuffer::getFile(path);
+    if (!buf) {
+      llvm::errs() << "STREAMHLS_RECII_CALIB: cannot read " << path << "\n";
+      exit(1);
+    }
+    auto val = llvm::json::parse((*buf)->getBuffer());
+    if (!val) {
+      llvm::errs() << "STREAMHLS_RECII_CALIB: " << llvm::toString(val.takeError()) << "\n";
+      exit(1);
+    }
+    auto *model = val->getAsObject() ? val->getAsObject()->getObject("model") : nullptr;
+    if (!model) {
+      llvm::errs() << "STREAMHLS_RECII_CALIB: no \"model\" object in " << path << "\n";
+      exit(1);
+    }
+    auto get = [&](const char *k) {
+      auto v = model->getInteger(k);
+      return v && *v > 0 ? (unsigned)*v : 0u;
+    };
+    c.chainLat = get("chain_add_lat");
+    c.treeLat = get("tree_lat");
+    c.memLat = get("mem_lat");
+    c.partialLat = get("partial_lat");
+    c.partialLvlLat = get("partial_lvl_lat");
+    c.guardExtra = get("partial_guard_extra");
+    c.pmax = get("pmax");
+    c.loaded = true;
+    llvm::errs() << "recurrence calibration " << path << ": chain_add_lat=" << c.chainLat
+                 << " tree_lat=" << c.treeLat << " mem_lat=" << c.memLat << " partial_lat=" << c.partialLat << " partial_lvl_lat=" << c.partialLvlLat
+                 << " partial_guard_extra=" << c.guardExtra
+                 << " pmax=" << c.pmax << "\n";
+    return c;
+  }();
+  return calib;
+}
+// explicit knob > calibration file > built-in default
+static unsigned recKnob(const char *env, unsigned calibVal, unsigned dflt) {
+  const char *e = getenv(env);
+  if (e && *e) return atoi(e);
+  return calibVal ? calibVal : dflt;
+}
+// latency of one addf on the loop-carried path: per tree level for the current
+// code generator (mode 1), the whole update for tree-first (mode 2)
+static unsigned recAddLat() {
+  auto &c = recCalib();
+  return recKnob("STREAMHLS_RECII_LAT", recModel() == 2 ? c.treeLat : c.chainLat, 4);
+}
+// STREAMHLS_RECII_P=1: let the optimizer split an accumulator into P partial
+// accumulators (P in 1, 2, 4, ..., pmax), which multiplies the recurrence
+// distance by P at the cost of a final P-way merge. Only with tree-first code
+// generation (mode 2), which is what emits them.
+static bool recPartials() { return recModel() == 2 && envInt("STREAMHLS_RECII_P", 0) != 0; }
+static unsigned recPMax() { return recKnob("STREAMHLS_RECII_PMAX", recCalib().pmax, 16); }
+// extra loop-carried cycles when consecutive pipeline iterations update
+// different accumulator elements (D >= 2: memory read-modify-write instead of
+// one register update); 0 without calibration (the earlier model)
+static unsigned recMemLat() { return recKnob("STREAMHLS_RECII_MEMLAT", recCalib().memLat, 0); }
+static unsigned recPartialLat() {
+  return recKnob("STREAMHLS_RECII_PLAT", recCalib().partialLat, recAddLat());
+}
+// with partial accumulators HLS reads the accumulator as early as possible, so
+// the loop-carried span also covers the U-input reduction tree:
+// L = partial_lat + partial_lvl_lat * ceil(log2 U) (+ guard extra)
+static unsigned recPartialLvlLat() { return recKnob("STREAMHLS_RECII_PLVL", recCalib().partialLvlLat, 0); }
+static unsigned recGuardExtra() { return recKnob("STREAMHLS_RECII_GEXTRA", recCalib().guardExtra, 0); }
+// Per-node corrections learned from synthesis (streamhls_feedback.py):
+// STREAMHLS_RECII_NODE_ADJ = JSON {"<node id>": {"single": d, "partial": d}},
+// added to the loop-carried latency of that node (P = 1 / P > 1 forms).
+// "points": [{"P": p, "lvl": ceil(log2 U), "delta": d}] are corrections that
+// apply only at that design point of the node (P > 1 forms), on top of
+// "partial", so that every synthesized point is reproduced.
+struct RecNodeAdj {
+  int single = 0, partial = 0;
+  unsigned pmax = 0;  // largest P allowed for this node (resource feedback), 0 = no limit
+  std::vector<std::tuple<unsigned, unsigned, int>> points;  // P, lvl, delta
+};
+static const RecNodeAdj &recNodeAdjOf(unsigned id) {
+  static const std::map<unsigned, RecNodeAdj> adj = [] {
+    std::map<unsigned, RecNodeAdj> m;
+    const char *path = getenv("STREAMHLS_RECII_NODE_ADJ");
+    if (!path || !*path) return m;
+    auto buf = llvm::MemoryBuffer::getFile(path);
+    if (!buf) {
+      llvm::errs() << "STREAMHLS_RECII_NODE_ADJ: cannot read " << path << "\n";
+      exit(1);
+    }
+    auto val = llvm::json::parse((*buf)->getBuffer());
+    if (!val || !val->getAsObject()) {
+      llvm::errs() << "STREAMHLS_RECII_NODE_ADJ: bad JSON in " << path << "\n";
+      exit(1);
+    }
+    for (auto &kv : *val->getAsObject()) {
+      auto *o = kv.second.getAsObject();
+      if (!o) continue;
+      RecNodeAdj a;
+      a.single = o->getInteger("single").value_or(0);
+      a.partial = o->getInteger("partial").value_or(0);
+      a.pmax = o->getInteger("pmax").value_or(0);
+      if (auto *pts = o->getArray("points"))
+        for (auto &pt : *pts)
+          if (auto *po = pt.getAsObject())
+            a.points.emplace_back(po->getInteger("P").value_or(0), po->getInteger("lvl").value_or(0),
+                                  po->getInteger("delta").value_or(0));
+      m[std::stoul(kv.first.str())] = a;
+    }
+    return m;
+  }();
+  static const RecNodeAdj none;
+  auto it = adj.find(id);
+  return it == adj.end() ? none : it->second;
+}
+static int recNodeAdj(unsigned id, bool partial) {
+  auto &a = recNodeAdjOf(id);
+  return partial ? a.partial : a.single;
+}
+static std::string signedTerm(int v) {
+  if (!v) return "";
+  return v > 0 ? " + " + std::to_string(v) : " - " + std::to_string(-v);
+}
+static bool dspLegacy() { return envInt("STREAMHLS_DSP_LEGACY", 0) != 0; }
+static bool hasMergeDSP(const DFG::Node &node) {
+  return recPartials() && !dspLegacy() && node.op && !node.recs.empty();
+}
+
+static uint64_t ceilDivU64(uint64_t a, uint64_t b) { return (a + b - 1) / b; }
+// ceil(log2(n)) for n >= 1
+static unsigned ceilLog2U64(uint64_t n) {
+  unsigned k = 0;
+  while ((1ull << k) < n) k++;
+  return k;
+}
+
+static bool sameAccess(AffineLoadOp load, AffineStoreOp store) {
+  if (load.getMemRef() != store.getMemRef()) return false;
+  if (load.getAffineMap() != store.getAffineMap()) return false;
+  auto lo = load.getMapOperands();
+  auto so = store.getMapOperands();
+  if (lo.size() != so.size()) return false;
+  for (unsigned i = 0; i < lo.size(); i++)
+    if (lo[i] != so[i]) return false;
+  return true;
+}
+
+// Fill node.recs / node.loopTrips from the node's band in its current order.
+static void collectRecurrences(DFG::Node &node, AffineLoopBand &band) {
+  node.recs.clear();
+  node.loopTrips.clear();
+  for (auto loop : band)
+    node.loopTrips.push_back(loop.getConstantUpperBound());
+  band[0]->walk([&](AffineStoreOp store) {
+    auto def = store.getValueToStore().getDefiningOp();
+    if (!def) return;  // any op reading the accumulator (addf, maximumf, select, ...)
+    bool isAcc = false;
+    for (auto opnd : def->getOperands())
+      if (auto load = opnd.getDefiningOp<AffineLoadOp>())
+        if (sameAccess(load, store)) isAcc = true;
+    if (!isAcc) return;
+    DFG::Node::RecInfo rec;
+    rec.isAdd = isa<arith::AddFOp>(def);
+    rec.opLat = rec.isAdd ? recAddLat() : 2;
+    auto idx = store.getMapOperands();
+    for (unsigned i = 0; i < band.size(); i++) {
+      auto iv = band[i].getInductionVar();
+      if (llvm::find(idx, iv) == idx.end() && node.loopTrips[i] > 1)
+        rec.redLoops.push_back(i);
+    }
+    if (!rec.redLoops.empty()) node.recs.push_back(rec);
+  });
+}
+
+static uint64_t recLatency(const DFG::Node::RecInfo &rec, uint64_t U) {
+  if (recModel() == 2) return rec.opLat;
+  return rec.opLat * std::max(1u, ceilLog2U64(U + 1));
+}
+
+// Numeric RecMII of `node` for loop order `pos` (pos[i] = position of original
+// loop i) and unroll factors `u` (by original loop index).
+static unsigned numericRecII(const DFG::Node &node, ArrayRef<unsigned> pos,
+                             ArrayRef<uint64_t> u) {
+  uint64_t II = 1;
+  for (auto &rec : node.recs) {
+    uint64_t U = 1;
+    for (auto l : rec.redLoops) U *= u[l];
+    int inner = -1;
+    for (auto l : rec.redLoops)
+      if (node.loopTrips[l] / u[l] >= 2 && (inner < 0 || pos[l] > pos[inner]))
+        inner = l;
+    if (inner < 0) continue; // the accumulator is never revisited
+    uint64_t D = 1;
+    for (unsigned j = 0; j < node.loopTrips.size(); j++)
+      if (pos[j] > pos[inner]) D *= node.loopTrips[j] / u[j];
+    II = std::max(II, ceilDivU64(recLatency(rec, U) + (D >= 2 ? recMemLat() : 0), D));
+  }
+  return II;
+}
+
+// Keep the raw solver output next to the model, so a later run can fix it.
+static void dumpSolverOutput(const std::string &modPath, const std::string &result) {
+  std::error_code ec;
+  llvm::raw_fd_ostream out(modPath + ".out", ec);
+  if (!ec) out << result;
+}
+
+// Read the partial-accumulator choice rp<id> of every node from the solver
+// output (displayRecurrenceVariables); 1 when the model has none.
+static void readPartials(DFG &dfg, const std::string &result) {
+  std::regex pat("^rp([0-9]+) = ([0-9]+)");
+  std::map<unsigned, unsigned> rp;
+  std::istringstream iss(result);
+  std::string line;
+  std::smatch m;
+  while (std::getline(iss, line))
+    if (std::regex_search(line, m, pat)) rp[std::stoul(m.str(1))] = std::stoul(m.str(2));
+  std::regex iipat("^ii([0-9]+)_([0-9]+) = ([0-9]+)");
+  std::map<unsigned, std::map<unsigned, uint64_t>> iis;
+  std::istringstream iss2(result);
+  while (std::getline(iss2, line))
+    if (std::regex_search(line, m, iipat))
+      iis[std::stoul(m.str(1))][std::stoul(m.str(2))] = std::stoull(m.str(3));
+  for (auto &nodePair : dfg.nodes) {
+    auto &node = nodePair.second;
+    node.solII = iis[node.id];
+    node.partials = rp.count(node.id) ? std::max(1u, rp[node.id]) : 1;
+    if (node.partials > 1)
+      llvm::errs() << "node " << node.id << ": " << node.partials << " partial accumulators\n";
+  }
+}
+
+// After tiling: tag the node's loops with its DFG id (hls.dfg_node, to map HLS
+// functions back to nodes) and print the design point the model scored, as one
+// `recii-node {json}` line on stderr: the solver's II, P, reduction lanes U,
+// distance D (as the code generator will see it) and the model's latency L.
+static void reportNodeDesign(DFG::Node &node, MutableArrayRef<AffineForOp> tiledNest, unsigned bandSize) {
+  auto ctx = tiledNest[0]->getContext();
+  for (auto l : tiledNest)
+    l->setAttr("hls.dfg_node", IntegerAttr::get(IntegerType::get(ctx, 64), node.id));
+  if (recModel() == 0 || node.recs.empty() || !node.solII.count(node.minPermIdx < 0 ? 0 : node.minPermIdx))
+    return;
+  // accumulation: a store whose value comes from an op reading the same element
+  AffineStoreOp acc;
+  bool isAdd = false;
+  tiledNest[0]->walk([&](AffineStoreOp store) {
+    auto def = store.getValueToStore().getDefiningOp();
+    if (!def || acc) return;
+    for (auto opnd : def->getOperands())
+      if (auto load = opnd.getDefiningOp<AffineLoadOp>())
+        if (sameAccess(load, store)) {
+          acc = store;
+          isAdd = isa<arith::AddFOp>(def);
+        }
+  });
+  if (!acc) return;
+  auto idx = acc.getMapOperands();
+  auto isRed = [&](AffineForOp l) { return llvm::find(idx, l.getInductionVar()) == idx.end(); };
+  // right after tiling: tile loop i has constant bounds and step u_i; point loop
+  // bandSize + i runs u_i times (bounds iv .. iv + u_i)
+  auto trip = [](AffineForOp l) {
+    return (uint64_t)((l.getConstantUpperBound() - l.getConstantLowerBound()) / l.getStep().getSExtValue());
+  };
+  uint64_t U = 1;
+  for (unsigned i = bandSize; i < tiledNest.size() && i < 2 * bandSize; i++)
+    if (isRed(tiledNest[i])) U *= (uint64_t)tiledNest[i - bandSize].getStep().getSExtValue();
+  int rpos = -1;
+  // tile loop i reduces iff its point loop bandSize + i does (only the point
+  // IVs appear in the store index right after tiling)
+  for (int i = (int)bandSize - 1; i >= 0; i--)
+    if (bandSize + i < tiledNest.size() && isRed(tiledNest[bandSize + i]) && trip(tiledNest[i]) > 1) {
+      rpos = i;
+      break;
+    }
+  uint64_t D = 1, x = 1;
+  if (rpos >= 0) {
+    x = trip(tiledNest[rpos]);
+    for (unsigned i = rpos + 1; i < bandSize; i++) D *= trip(tiledNest[i]);
+  }
+  uint64_t P = node.partials, kk = ceilDivU64(x, P);
+  std::string form;
+  int64_t L;
+  if (P > 1) {
+    form = "partial";
+    L = recPartialLat() + recPartialLvlLat() * ceilLog2U64(U) + (kk * P > x ? recGuardExtra() : 0) +
+        recNodeAdj(node.id, true);
+    for (auto &pt : recNodeAdjOf(node.id).points)
+      if (std::get<0>(pt) == P && std::get<1>(pt) == ceilLog2U64(U)) L += std::get<2>(pt);
+  } else {
+    form = recModel() == 2 ? "tree" : "chain";
+    unsigned opLat = isAdd ? recAddLat() : 2;
+    L = (recModel() == 2 ? opLat : opLat * std::max(1u, ceilLog2U64(U + 1))) + (D >= 2 ? recMemLat() : 0) +
+        recNodeAdj(node.id, false);
+  }
+  if (rpos < 0) form = "none";  // the accumulator is never revisited
+  llvm::errs() << "recii-node {\"node\": " << node.id << ", \"pred_ii\": " << node.solII[node.minPermIdx < 0 ? 0 : node.minPermIdx]
+               << ", \"P\": " << P << ", \"U\": " << U << ", \"D\": " << D << ", \"x\": " << x << ", \"kk\": " << kk
+               << ", \"form\": \"" << form << "\", \"add\": " << (isAdd ? "true" : "false") << ", \"L\": " << L << "}\n";
+}
+
 static uint64_t factorial(unsigned int n) {
     std::vector<unsigned int> numbers(n);
     std::iota(numbers.begin(), numbers.end(), 1);
@@ -1722,7 +2081,10 @@ LogicalResult DFG::populateNodeInfo(bool enablePermutations){
       // LLVM_DEBUG(llvm::dbgs() << "inEdge: " << value << "\n");
       for(auto user : value.getUsers()){
         if(auto loadOp = dyn_cast<AffineLoadOp>(user)){
-          node.loads.push_back(loadOp);
+          // only accesses inside this node (a buffer read-modify-written by
+          // its producer, e.g. the argmax index, is also read downstream)
+          if(forOp->isAncestor(loadOp))
+            node.loads.push_back(loadOp);
         }
       }
     }
@@ -1731,7 +2093,8 @@ LogicalResult DFG::populateNodeInfo(bool enablePermutations){
       // LLVM_DEBUG(llvm::dbgs() << "outEdge: " << value << "\n");
       for(auto user : value.getUsers()){
         if(auto storeOp = dyn_cast<AffineStoreOp>(user)){
-          node.stores.push_back(storeOp);
+          if(forOp->isAncestor(storeOp))
+            node.stores.push_back(storeOp);
         }
       }
     }
@@ -1742,6 +2105,7 @@ LogicalResult DFG::populateNodeInfo(bool enablePermutations){
 
     AffineLoopBand band;
     getLoopBandFromOutermost(forOp, band);
+    collectRecurrences(node, band);
 
     // original permutation map
     SmallVector<unsigned> permMap;
@@ -1840,6 +2204,16 @@ LogicalResult DFG::populateNodeInfo(bool enablePermutations){
       }
       currNode->nodeInfo[permIdx].permutation = permMap;
       currNode->nodeInfo[permIdx].II = getForLoopII(newRoot);
+      if(recModel() != 0 && !currNode->recs.empty()){
+        // untiled loop nest (u = 1); the tiled models replace IIExpr by ii<n>_<p>
+        SmallVector<uint64_t, 4> ones(currNode->loopTrips.size(), 1);
+        auto recII = numericRecII(*currNode, permMap, ones);
+        LLVM_DEBUG(llvm::dbgs() << "node " << id << " perm " << permIdx
+                   << " old II " << currNode->nodeInfo[permIdx].II
+                   << " RecMII(u=1) " << recII << "\n");
+        currNode->nodeInfo[permIdx].II = recII;
+      }
+      currNode->nodeInfo[permIdx].IIExpr = std::to_string(currNode->nodeInfo[permIdx].II);
       // undo the permutation
       newRoot = band[permuteLoops(band, inversePermMap)];
       band.clear();
@@ -1908,6 +2282,322 @@ static void addConstraint(std::stringstream& perfModel, std::string name, std::s
   perfModel << "subject to " << name << ":\n\t" << lhs << " " << op << " " << rhs << ";\n";
 }
 
+// Declare the recurrence-bounded II variables ii<n>_<p> of the tiled models
+// (x/u variables exist) and point every NodeInfo::IIExpr at them.
+static void declareRecurrenceVariables(std::stringstream &perfModel, DFG &dfg,
+                                       unsigned tilingLimit) {
+  if (recModel() == 0) return;
+  perfModel << "# recurrence bound: ii * D >= L(U)\n";
+  for (auto &nodePair : dfg.nodes) {
+    auto &node = nodePair.second;
+    if (!node.op || node.recs.empty()) continue;
+    auto n = std::to_string(node.id);
+    auto nTrips = node.loopTrips.size();
+    // x lower bound of each loop, as in declareTilingVariables
+    SmallVector<uint64_t, 4> xlb;
+    for (auto ub : node.loopTrips)
+      xlb.push_back(tilingLimit > ub ? ub : tilingLimit);
+    SmallVector<std::string, 1> lvlNames;
+    uint64_t maxL = 1;
+    for (auto recPair : llvm::enumerate(node.recs)) {
+      auto &rec = recPair.value();
+      auto a = std::to_string(recPair.index());
+      std::string lvl = "rl" + n + "_" + a;
+      if (recModel() == 2) {
+        lvlNames.push_back("1");
+        maxL = std::max<uint64_t>(maxL, rec.opLat);
+        continue;
+      }
+      uint64_t maxU = 1;
+      for (auto l : rec.redLoops) maxU *= node.loopTrips[l] / std::max<uint64_t>(1, xlb[l]);
+      unsigned K = std::max(1u, ceilLog2U64(maxU + 1));
+      maxL = std::max<uint64_t>(maxL, rec.opLat * K);
+      addVariable(perfModel, lvl, "integer", 1, K);
+      std::stringstream onehot, lvlSum, cap, U;
+      for (unsigned k = 1; k <= K; k++) {
+        auto z = "rz" + n + "_" + a + "_" + std::to_string(k);
+        addVariable(perfModel, z, "binary");
+        onehot << (k > 1 ? " + " : "") << z;
+        lvlSum << (k > 1 ? " + " : "") << k << " * " << z;
+        cap << (k > 1 ? " + " : "") << (1ull << k) << " * " << z;
+      }
+      for (auto lp : llvm::enumerate(rec.redLoops))
+        U << (lp.index() ? " * " : "") << "u" << n << "_" << lp.value();
+      addConstraint(perfModel, "c_" + lvl + "_oh", onehot.str(), "1", "==");
+      addConstraint(perfModel, "c_" + lvl + "_def", lvl, lvlSum.str(), "==");
+      addConstraint(perfModel, "c_" + lvl + "_cap", U.str() + " + 1", cap.str(), "<=");
+      lvlNames.push_back(lvl);
+    }
+    // indicator "loop r iterates" for reduction loops that may be fully unrolled
+    std::map<unsigned, std::string> iterInd;
+    for (auto &rec : node.recs)
+      for (auto r : rec.redLoops)
+        if (xlb[r] < 2 && !iterInd.count(r)) {
+          auto z = "ri" + n + "_" + std::to_string(r);
+          addVariable(perfModel, z, "binary");
+          auto x = "x" + n + "_" + std::to_string(r);
+          addConstraint(perfModel, "c_" + z + "_lo", x, "1 + " + z, ">=");
+          addConstraint(perfModel, "c_" + z + "_hi", x,
+                        "1 + " + std::to_string(node.loopTrips[r] - 1) + " * " + z, "<=");
+          iterInd[r] = z;
+        }
+    // partial accumulators (search-space extension)
+    std::string Pv = "1";
+    std::map<unsigned, std::string> padKK, padG;  // per addf reduction loop
+    std::map<unsigned, std::string> partLvl;      // per recurrence: ceil(log2 U)
+    unsigned partLvlMax = 0;
+    std::string lvlRec, pointTerm;  // level vars of the first addf recurrence; design-point corrections
+    unsigned lvlK = 0;
+    int pointMax = 0;
+    if (recPartials()) {
+      std::set<unsigned> red;
+      for (auto &rec : node.recs)
+        for (auto r : rec.redLoops) red.insert(r);
+      unsigned J = ceilLog2U64(std::max(1u, recPMax()));
+      Pv = "rp" + n;
+      addVariable(perfModel, Pv, "integer", 1, 1ull << J);
+      std::stringstream onehot, val, xprod, lanes;
+      for (unsigned j = 0; j <= J; j++) {
+        auto z = "rpz" + n + "_" + std::to_string(j);
+        addVariable(perfModel, z, "binary");
+        onehot << (j ? " + " : "") << z;
+        val << (j ? " + " : "") << (1ull << j) << " * " << z;
+      }
+      addConstraint(perfModel, "c_" + Pv + "_oh", onehot.str(), "1", "==");
+      addConstraint(perfModel, "c_" + Pv + "_def", Pv, val.str(), "==");
+      unsigned cnt = 0;
+      for (auto r : red) xprod << (cnt++ ? " * " : "") << "x" << n << "_" << r;
+      addConstraint(perfModel, "c_" + Pv + "_cap", Pv, xprod.str(), "<=");
+      if (recNodeAdjOf(node.id).pmax)
+        addConstraint(perfModel, "c_" + Pv + "_res", Pv, std::to_string(recNodeAdjOf(node.id).pmax), "<=");
+      // P need not divide the trip x of the strip-mined loop: kk = ceil(x / P)
+      // passes, the last one guarded (g = 1 when kk * P > x). The guard
+      // lengthens the loop-carried path (partial_guard_lat, calibrated) and the
+      // idle iterations stretch the node by kk * P / x, folded into its II.
+      std::set<unsigned> redAdd;
+      for (auto &rec : node.recs)
+        if (rec.isAdd)
+          for (auto r : rec.redLoops) redAdd.insert(r);
+      for (auto r : redAdd) {
+        auto rs = n + "_" + std::to_string(r);
+        auto x = "x" + rs, kk = "rk" + rs, g = "rg" + rs;
+        addVariable(perfModel, kk, "integer", 1, node.loopTrips[r]);
+        addConstraint(perfModel, "c_" + kk + "_lo", kk + " * " + Pv, x, ">=");
+        addConstraint(perfModel, "c_" + kk + "_hi", kk + " * " + Pv, x + " + " + Pv + " - 1", "<=");
+        addVariable(perfModel, g, "binary");
+        addConstraint(perfModel, "c_" + g, kk + " * " + Pv + " - " + x,
+                      std::to_string((1ull << J) - 1) + " * " + g, "<=");
+        padKK[r] = kk;
+        padG[r] = g;
+      }
+      // ceil(log2 U) of every addf recurrence (one-hot over the levels)
+      for (auto recPair : llvm::enumerate(node.recs)) {
+        auto &rec = recPair.value();
+        if (!rec.isAdd || !recPartialLvlLat()) continue;
+        auto a = std::to_string(recPair.index());
+        uint64_t maxU = 1;
+        for (auto l : rec.redLoops) maxU *= node.loopTrips[l] / std::max<uint64_t>(1, xlb[l]);
+        unsigned K = ceilLog2U64(std::max<uint64_t>(1, maxU));
+        auto q = "rq" + n + "_" + a;
+        addVariable(perfModel, q, "integer", 0, K);
+        std::stringstream onehot, lvlSum, cap, U;
+        for (unsigned k = 0; k <= K; k++) {
+          auto z = "rqz" + n + "_" + a + "_" + std::to_string(k);
+          addVariable(perfModel, z, "binary");
+          onehot << (k ? " + " : "") << z;
+          lvlSum << (k ? " + " : "") << k << " * " << z;
+          cap << (k ? " + " : "") << (1ull << k) << " * " << z;
+        }
+        for (auto lp : llvm::enumerate(rec.redLoops))
+          U << (lp.index() ? " * " : "") << "u" << n << "_" << lp.value();
+        addConstraint(perfModel, "c_" + q + "_oh", onehot.str(), "1", "==");
+        addConstraint(perfModel, "c_" + q + "_def", q, lvlSum.str(), "==");
+        addConstraint(perfModel, "c_" + q + "_cap", U.str(), cap.str(), "<=");
+        // exact level (2^(k-1) < U): design-point corrections are keyed by it
+        std::stringstream low;
+        for (unsigned k = 0; k <= K; k++)
+          low << (k ? " + " : "") << (k ? (1ull << (k - 1)) + 1 : 1) << " * rqz" << n << "_" << a << "_" << k;
+        addConstraint(perfModel, "c_" + q + "_low", U.str(), low.str(), ">=");
+        partLvl[recPair.index()] = q;
+        partLvlMax = std::max(partLvlMax, K);
+        if (!lvlRec.size()) lvlRec = n + "_" + a;
+        lvlK = K;
+      }
+      // design-point corrections from synthesis: y = [P = 2^j and level = k]
+      for (auto pt : llvm::enumerate(recNodeAdjOf(node.id).points)) {
+        unsigned P = std::get<0>(pt.value()), k = std::get<1>(pt.value());
+        int d = std::get<2>(pt.value());
+        unsigned j = ceilLog2U64(std::max(1u, P));
+        if (!d || P < 2 || (1u << j) != P || j > J) continue;
+        auto y = "ry" + n + "_" + std::to_string(pt.index());
+        addVariable(perfModel, y, "binary");
+        auto pz = "rpz" + n + "_" + std::to_string(j);
+        addConstraint(perfModel, "c_" + y + "_p", y, pz, "<=");
+        std::string conj = pz;
+        if (!lvlRec.empty() && k <= lvlK) {
+          auto qz = "rqz" + lvlRec + "_" + std::to_string(k);
+          addConstraint(perfModel, "c_" + y + "_q", y, qz, "<=");
+          conj += " + " + qz + " - 1";
+        } else if (!lvlRec.empty()) {
+          continue;  // level outside this node's range
+        }
+        addConstraint(perfModel, "c_" + y + "_and", y, conj, ">=");
+        pointTerm += signedTerm(d) + " * " + y;
+        pointMax = std::max(pointMax, d);
+      }
+      if (hasMergeDSP(node)) {
+        // P-1 extra adds (2 DSPs each) per output lane for the final merge
+        cnt = 0;
+        for (unsigned j = 0; j < nTrips; j++)
+          if (!red.count(j)) lanes << (cnt++ ? " * " : "") << "u" << n << "_" << j;
+        addVariable(perfModel, "DSPm" + n, "integer");
+        addConstraint(perfModel, "c_DSPm" + n, "DSPm" + n,
+                      "2 * (" + Pv + " - 1)" + (cnt ? " * " + lanes.str() : ""), "==");
+      }
+    }
+    // with partial accumulators the accumulator lives in memory and the
+    // loop-carried path is longer (calibrated partial_lat); P = 1 keeps opLat
+    unsigned pLat = recPartials() ? recPartialLat() : 0;
+    unsigned mLat = recMemLat();
+    maxL += mLat + std::max(0, std::max(recNodeAdj(node.id, false), recNodeAdj(node.id, true)));
+    if (Pv != "1")
+      maxL = std::max<uint64_t>(maxL, pLat + recPartialLvlLat() * partLvlMax + recGuardExtra() +
+                                          std::max(0, recNodeAdj(node.id, true)) + std::max(0, pointMax));
+    for (auto permPair : llvm::enumerate(node.nodeInfo)) {
+      auto p = std::to_string(permPair.index());
+      auto &info = node.nodeInfo[permPair.index()];
+      auto &pos = info.permutation;
+      std::string ii = "ii" + n + "_" + p;
+      addVariable(perfModel, ii, "integer", 1, maxL);
+      // strip-mined loop of this order: the innermost addf reduction loop
+      int rstar = -1;
+      for (auto &kv : padKK)
+        if (rstar < 0 || pos[kv.first] > pos[rstar]) rstar = kv.first;
+      std::string guardTerm;
+      if (rstar >= 0 && recGuardExtra())
+        guardTerm = " + " + std::to_string(recGuardExtra()) + " * " + padG[rstar];
+      for (auto recPair : llvm::enumerate(node.recs)) {
+        auto &rec = recPair.value();
+        bool part = Pv != "1" && rec.isAdd;  // the code generator splits addf only
+        for (auto r : rec.redLoops) {
+          std::stringstream D;
+          unsigned cnt = 0;
+          for (unsigned j = 0; j < nTrips; j++)
+            if (pos[j] > pos[r]) D << (cnt++ ? " * " : "") << "x" << n << "_" << j;
+          std::string lhs = ii + (cnt ? " * " + D.str() : "") + (part ? " * " + Pv : "");
+          auto cname = n + "_" + p + "_" + std::to_string(recPair.index()) + "_" + std::to_string(r);
+          // w = 1 iff D >= 2 may hold (the accumulator is not one register)
+          std::string w;
+          if (mLat && cnt) {
+            uint64_t Dmax = 1;
+            for (unsigned j = 0; j < nTrips; j++)
+              if (pos[j] > pos[r]) Dmax *= node.loopTrips[j];
+            w = "rw" + cname;
+            addVariable(perfModel, w, "binary");
+            addConstraint(perfModel, "c_" + w, D.str(), "1 + " + std::to_string(Dmax - 1) + " * " + w, "<=");
+          }
+          std::stringstream rhs;
+          std::string iterTerm;
+          if (iterInd.count(r))
+            iterTerm = " - " + std::to_string(maxL) + " * (1 - " + iterInd[r] + ")";
+          auto cn = "c_rec" + n + "_" + p + "_" + std::to_string(recPair.index()) + "_" + std::to_string(r);
+          if (part) {
+            // P = 1 (rpz0 = 1): one accumulator, register or memory update
+            std::stringstream r1;
+            r1 << rec.opLat << signedTerm(recNodeAdj(node.id, false));
+            if (!w.empty()) r1 << " + " << mLat << " * " << w;
+            r1 << " - " << maxL << " * (1 - rpz" << n << "_0)" << iterTerm;
+            addConstraint(perfModel, cn + "_p1", lhs, r1.str(), ">=");
+            // P > 1: partial accumulators in memory, span covers the tree
+            rhs << pLat;
+            if (partLvl.count(recPair.index()))
+              rhs << " + " << recPartialLvlLat() << " * " << partLvl[recPair.index()];
+            rhs << guardTerm << signedTerm(recNodeAdj(node.id, true)) << pointTerm << " - " << maxL << " * rpz" << n << "_0";
+          } else {
+            rhs << rec.opLat << " * " << lvlNames[recPair.index()] << signedTerm(recNodeAdj(node.id, false));
+            if (!w.empty()) rhs << " + " << mLat << " * " << w;
+          }
+          if (iterInd.count(r))
+            rhs << " - " << maxL << " * (1 - " << iterInd[r] << ")";
+          addConstraint(perfModel,
+                        "c_rec" + n + "_" + p + "_" + std::to_string(recPair.index()) + "_" + std::to_string(r),
+                        lhs, rhs.str(), ">=");
+        }
+      }
+      info.IIExpr = ii;
+      if (rstar >= 0) {
+        // the strip-mined loop runs kk * P iterations (idle iterations of the
+        // guarded last pass): use that trip in this order's time equations
+        // (integer, unlike a scaled II, as the time variables are integers)
+        std::regex xr("\\bx" + n + "_" + std::to_string(rstar) + "\\b");
+        std::string padded = "(" + padKK[rstar] + " * " + Pv + ")";
+        for (auto &kv : info.loadsMap) {
+          kv.second.firstElementTimeEq = std::regex_replace(kv.second.firstElementTimeEq, xr, padded);
+          kv.second.lastElementTimeEq = std::regex_replace(kv.second.lastElementTimeEq, xr, padded);
+        }
+        for (auto &kv : info.storesMap) {
+          kv.second.firstElementTimeEq = std::regex_replace(kv.second.firstElementTimeEq, xr, padded);
+          kv.second.lastElementTimeEq = std::regex_replace(kv.second.lastElementTimeEq, xr, padded);
+        }
+      }
+    }
+  }
+}
+
+// Objective term preferring fewer partial accumulators: P only buys II, so a
+// P that does not shorten the latency must not be chosen (it costs merge adds
+// and memory). One cycle per extra partial; the reported latency is unchanged.
+static std::string partialsPenalty(DFG &dfg) {
+  if (!recPartials()) return "";
+  std::string t;
+  for (auto &nodePair : dfg.nodes) {
+    auto &node = nodePair.second;
+    if (!node.op || node.recs.empty()) continue;
+    t += " + (rp" + std::to_string(node.id) + " - 1)";
+  }
+  return t;
+}
+
+// After solve: show the recurrence-bounded II and the partial-accumulator
+// choice of every node (dumped with the rest of the solver output).
+static void displayRecurrenceVariables(std::stringstream &perfModel, DFG &dfg) {
+  if (recModel() == 0) return;
+  for (auto &nodePair : dfg.nodes) {
+    auto &node = nodePair.second;
+    if (!node.op || node.recs.empty()) continue;
+    for (unsigned p = 0; p < node.nodeInfo.size(); p++)
+      perfModel << "display ii" << node.id << "_" << p << ";\n";
+    if (recPartials())
+      perfModel << "display rp" << node.id << ";\n";
+  }
+}
+
+// Fix b*/u* variables to the values in STREAMHLS_FIX_SOLUTION before solving.
+static void emitFixedSolution(std::stringstream &perfModel, bool fixPerm, bool fixTiling) {
+  const char *path = getenv("STREAMHLS_FIX_SOLUTION");
+  if (!path || !*path) return;
+  std::ifstream in(path);
+  if (!in) {
+    llvm::errs() << "STREAMHLS_FIX_SOLUTION: cannot open " << path << "\n";
+    return;
+  }
+  std::regex pat("^\\s*((b|u)[0-9]+_[0-9]+)\\s*=\\s*([0-9]+)");
+  std::set<std::string> seen;
+  std::string line;
+  perfModel << "# fixed design (STREAMHLS_FIX_SOLUTION)\n";
+  while (std::getline(in, line)) {
+    std::smatch m;
+    if (!std::regex_search(line, m, pat)) continue;
+    auto name = m.str(1);
+    if (seen.count(name)) continue;
+    if ((m.str(2) == "b" && !fixPerm) || (m.str(2) == "u" && !fixTiling)) continue;
+    // skip the root node and anything not declared as a variable in this model
+    if (name.rfind("b10000_", 0) == 0) continue;
+    seen.insert(name);
+    perfModel << "fix " << name << " := " << m.str(3) << ";\n";
+  }
+}
+
 static void startTimeEquation(std::stringstream& perfModel, DFG& dfg, unsigned id){
   auto currNode = dfg.getNode(id);
   perfModel <<"# start time\n";
@@ -1971,7 +2661,7 @@ static void relativeLastReadEquations(std::stringstream& perfModel, DFG& dfg, un
       if(alr == "")
         rhs << " + 0 * b" << id << "_" << currPermIdx;
       else
-        rhs << " + (" << alr << ") * " << currII << " * b" << id << "_" << currPermIdx;
+        rhs << " + (" << alr << ") * " << currPermInfo.IIExpr << " * b" << id << "_" << currPermIdx;
     }
     addConstraint(perfModel, "cst_rlr" + std::to_string(inEdge.id) + "_" + std::to_string(id), lhs.str(), rhs.str(), "==");
   }
@@ -2002,10 +2692,10 @@ static void epiloguesEquations(std::stringstream& perfModel, DFG& dfg, unsigned 
         for(auto outEdge : dfg.outEdges[id]){ // may need to handle multiple outputs
           auto srcOp = outEdge.srcOp;
           auto alw = currPermInfo.storesMap[srcOp].lastElementTimeEq;
-          rhs << " + (" << alw << ") * " << currII << " * b" << id << "_" << currPermIdx;
+          rhs << " + (" << alw << ") * " << currPermInfo.IIExpr << " * b" << id << "_" << currPermIdx;
         }
         auto alr = currPermInfo.loadsMap[inEdge.dstOp].lastElementTimeEq;
-        rhs << " - (" << alr << ") * "<< currII << " * b" << id << "_" << currPermIdx;
+        rhs << " - (" << alr << ") * "<< currPermInfo.IIExpr << " * b" << id << "_" << currPermIdx;
       }
     }
     addConstraint(perfModel, "cep" + std::to_string(inEdge.id) + "_" + std::to_string(id), lhs.str(), rhs.str(), "==");
@@ -2107,7 +2797,7 @@ static void firstWriteTimeEquation(std::stringstream& perfModel, DFG& dfg, unsig
         auto currII = currPermInfo.II;
         auto afw = currPermInfo.storesMap[srcOp].firstElementTimeEq;
         // perfModel << " + " << afw << "*b" << id << "_" << currPermIdx;
-        rhs << " + (" << afw << ") * " << currII << " * b" << id << "_" << currPermIdx;
+        rhs << " + (" << afw << ") * " << currPermInfo.IIExpr << " * b" << id << "_" << currPermIdx;
       }
     }
     addConstraint(perfModel, "cfw" + std::to_string(id), lhs.str(), rhs.str(), "==");
@@ -2234,9 +2924,18 @@ static void declareTilingVariables(std::stringstream& perfModel, DFG& dfg, unsig
         } 
       }
       rhs << " * " << node.DSP_factor;
-      // }else{
-      //   rhs << "0";
-      // }
+      if(envInt("STREAMHLS_DSP_LEGACY", 0)){
+        // DSP accounting of the FPGA'25 artifacts outside PolyBench (CNNs,
+        // MLPs, transformers, synthetic): one DSP per lane of a reduction
+        // node, none otherwise
+        rhs.str("");
+        if(node.isReduction){
+          for(unsigned i = 0; i < band.size(); i++)
+            rhs << (i ? " * " : "") << "u" << node.id << "_" << i;
+        }else{
+          rhs << "0";
+        }
+      }
       addConstraint(perfModel, "c_DSP" + std::to_string(node.id), lhs, rhs.str(), "==");
     }else{
       assert(false && "node is not a for op");
@@ -2346,6 +3045,8 @@ static void DSPsConstraints(std::stringstream& perfModel, DFG& dfg, unsigned DSP
     if (id == 10000)
       continue;
     totalDSP << "DSP_" << id;
+    if(hasMergeDSP(nodePair.value().second))
+      totalDSP << " + DSPm" << id;
     has_dsps = true;
     if(idx != dfg.nodes.size()-1){
       totalDSP << " + ";
@@ -2358,7 +3059,11 @@ static void DSPsConstraints(std::stringstream& perfModel, DFG& dfg, unsigned DSP
   }else{
     addVariable(perfModel, "totalDSPs", "integer");
     addConstraint(perfModel, "totalDSPDef", "totalDSPs" , totalDSP.str(), "==");
-    addConstraint(perfModel, "totalDSPConst", "totalDSPs", std::to_string(DSPs), "<=");
+    // a fixed design (STREAMHLS_FIX_SOLUTION) is scored as is, even if it was
+    // sized under another DSP accounting
+    const char *fixed = getenv("STREAMHLS_FIX_SOLUTION");
+    if(!(fixed && *fixed))
+      addConstraint(perfModel, "totalDSPConst", "totalDSPs", std::to_string(DSPs), "<=");
   }
 }
 
@@ -2425,6 +3130,8 @@ bool DFG::createPermutationPerformanceModel(std::string fileName, uint timeLimit
   // tech:logfile=gurobi_combined.log
   // perfModel << "option gurobi_options 'lim:time=" << seconds << "';\n";
   perfModel << "option gurobi_options 'opttol=1e-8 lim:time=" << seconds << " tech:logfile=" << kernelName << "_min.log';\n";
+  if(envInt("STREAMHLS_DISPLAY_PRECISION0", 0))
+    perfModel << "option display_precision 0;\n"; // exact integers in the solver output
 
   // perfModel << "option gurobi_options 'tech:logfile=gurobi_combined.log';\n";
 
@@ -2480,6 +3187,7 @@ bool DFG::createPermutationPerformanceModel(std::string fileName, uint timeLimit
       }
       perfModel << ");\n";
       perfModel << "minimize obj: latency;\n";
+      emitFixedSolution(perfModel, true, false);
       perfModel << "solve obj;\n";
     }
   }
@@ -2516,12 +3224,15 @@ bool DFG::createParallelizationPerformanceModel(std::string fileName, uint DSPs,
   // perfModel << "option gurobi_options 'lim:time=" << seconds << "';\n";
   auto kernelName = fileName.substr(fileName.find_last_of("/")+1);
   perfModel << "option gurobi_options 'opttol=1e-8 lim:time=" << seconds << " tech:logfile=" << kernelName << "_parallel.log';\n";
+  if(envInt("STREAMHLS_DISPLAY_PRECISION0", 0))
+    perfModel << "option display_precision 0;\n"; // exact integers in the solver output
 
 
   declarePermutationParameters(perfModel, *this);
   declareTilingVariables(perfModel, *this, tilingLimit);
   // declareRandomTilingParams(perfModel, *this, tilingLimit);
   tilingFactorConstraints(perfModel, *this);
+  declareRecurrenceVariables(perfModel, *this, tilingLimit);
   DSPsConstraints(perfModel, *this, DSPs);
 
   unsigned nodeIdx = 0;
@@ -2554,11 +3265,13 @@ bool DFG::createParallelizationPerformanceModel(std::string fileName, uint DSPs,
         }
       }
       perfModel << ");\n";
-      perfModel << "minimize obj: latency;\n";
+      perfModel << "minimize obj: latency" << partialsPenalty(*this) << ";\n";
+      emitFixedSolution(perfModel, false, true);
       perfModel << "solve obj;\n";
     }
   }
   displayTilingVariables(perfModel, *this);
+  displayRecurrenceVariables(perfModel, *this);
   displayDSPs(perfModel, *this);
   perfModel << "display latency;\n";
   perfModel << "display totalDSPs;\n";
@@ -2590,11 +3303,14 @@ bool DFG::createCombinedOptimizationPerformanceModel(std::string fileName, uint 
   // perfModel << "option gurobi_options 'lim:time=" << seconds << "';\n";
   auto kernelName = fileName.substr(fileName.find_last_of("/")+1);
   perfModel << "option gurobi_options 'opttol=1e-8 lim:time=" << seconds << " tech:logfile=" << kernelName << "_combined.log';\n";
+  if(envInt("STREAMHLS_DISPLAY_PRECISION0", 0))
+    perfModel << "option display_precision 0;\n"; // exact integers in the solver output
 
 
   declarePermutationVariables(perfModel, *this);
   declareTilingVariables(perfModel, *this, tilingLimit);
   tilingFactorConstraints(perfModel, *this);
+  declareRecurrenceVariables(perfModel, *this, tilingLimit);
   DSPsConstraints(perfModel, *this, DSPs);
   unsigned nodeIdx = 0;
   SmallVector<unsigned, 2> outNodes;
@@ -2626,7 +3342,8 @@ bool DFG::createCombinedOptimizationPerformanceModel(std::string fileName, uint 
         }
       }
       perfModel << ");\n";
-      perfModel << "minimize obj: latency;\n";
+      perfModel << "minimize obj: latency" << partialsPenalty(*this) << ";\n";
+      emitFixedSolution(perfModel, true, true);
       perfModel << "solve obj;\n";
     }
     // if(nodeIdx == nodes.size()){
@@ -2639,6 +3356,7 @@ bool DFG::createCombinedOptimizationPerformanceModel(std::string fileName, uint 
   }
   displayPermutationVariables(perfModel, *this);
   displayTilingVariables(perfModel, *this);
+  displayRecurrenceVariables(perfModel, *this);
   displayDSPs(perfModel, *this);
   perfModel << "display latency;\n";
   perfModel << "display totalDSPs;\n";
@@ -3521,6 +4239,19 @@ bool DFG::createParallelizationPythonModel(std::string fileName){
 }
 
 bool DFG::createCombinedOptimizationPythonModel(std::string fileName){
+  if(recModel() != 0){
+    // score the chosen design with the recurrence bound (tilingFactors is
+    // indexed by the permuted position: tilingFactors[perm[i]] = u<n>_<i>)
+    for(auto& nodePair : nodes){
+      auto& node = nodePair.second;
+      if(!node.op || node.recs.empty() || node.minPermIdx < 0) continue;
+      auto& info = node.nodeInfo[node.minPermIdx];
+      SmallVector<uint64_t, 4> u(node.loopTrips.size(), 1);
+      for(unsigned i = 0; i < u.size(); i++)
+        u[i] = node.tilingFactors[info.permutation[i]];
+      info.II = numericRecII(node, info.permutation, u);
+    }
+  }
   std::stringstream pythonModel;
   // declare variable for each node
   for(auto nodePair : nodes){
@@ -3759,6 +4490,8 @@ bool DFG::callParallelizationSolver(std::string filePath){
   while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
     result += buffer.data();
   }
+  dumpSolverOutput(filePath, result);
+  readPartials(*this, result);
   // DenseMap<const char*, bool> solution;
   std::map<std::string, uint64_t> solution;
   // go through result checking for pattern x[0-9]+_[0-9]+ = 1 | 0
@@ -3859,6 +4592,8 @@ bool DFG::callCombinedOptimizationSolver(std::string filePath){
   while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
     result += buffer.data();
   }
+  dumpSolverOutput(filePath, result);
+  readPartials(*this, result);
   // DenseMap<const char*, bool> solution;
   std::map<std::string, uint64_t> parallelizationSolution;
   std::map<std::string, bool> permutationSolution;
@@ -3986,6 +4721,7 @@ bool DFG::callPermutationSolver(std::string filePath, bool isMinimize){
   while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
     result += buffer.data();
   }
+  dumpSolverOutput(filePath, result);
   // DenseMap<const char*, bool> solution;
   std::map<std::string, bool> solution;
   // go through result checking for pattern x[0-9]+_[0-9]+ = 1 | 0
@@ -4300,6 +5036,10 @@ bool DFG::applyNodeParallelization(){
         continue;
       }
       setLoopDirective(tiledNest[bandSize - 1], true, 1, false, false);
+      if (node.partials > 1)
+        tiledNest[bandSize - 1]->setAttr(
+            "hls.partials", IntegerAttr::get(IntegerType::get(tiledNest[bandSize - 1]->getContext(), 64), node.partials));
+      reportNodeDesign(node, tiledNest, bandSize);
     } else {
       LLVM_DEBUG(
         llvm::dbgs() << "node is not a for op\n";
@@ -4462,6 +5202,10 @@ bool DFG::applyCombinedOptimization(){
         continue;
       }
       setLoopDirective(tiledNest[bandSize - 1], true, 1, false, false);
+      if (node.partials > 1)
+        tiledNest[bandSize - 1]->setAttr(
+            "hls.partials", IntegerAttr::get(IntegerType::get(tiledNest[bandSize - 1]->getContext(), 64), node.partials));
+      reportNodeDesign(node, tiledNest, bandSize);
     } else {
       LLVM_DEBUG(
         llvm::dbgs() << "node is not a for op\n";

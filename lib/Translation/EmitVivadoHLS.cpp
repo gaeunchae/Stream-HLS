@@ -2051,6 +2051,17 @@ void ModuleEmitter::emitArrayDirectives(Value memref) {
   bool emitPragmaFlag = false;
   auto type = memref.getType().cast<MemRefType>();
 
+  // partial accumulators (streamhls-tree-first-reduction): the true distance of
+  // the loop-carried dependence is P, which HLS cannot derive once the
+  // accumulator is partitioned across lanes
+  if (auto def = memref.getDefiningOp())
+    if (auto dist = def->getAttrOfType<IntegerAttr>("hls.dep_distance")) {
+      indent();
+      os << "#pragma HLS dependence variable=";
+      emitValue(memref);
+      os << " inter distance=" << dist.getInt() << " true\n";
+    }
+
   // streaming
   auto attr = type.getMemorySpace();
   if (attr) {
@@ -2140,6 +2151,11 @@ void ModuleEmitter::emitArrayDirectives(Value memref) {
 
 void ModuleEmitter::emitFunctionDirectives(func::FuncOp func,
                                            ArrayRef<Value> portList) {
+  if (func->hasAttr("hls.expression_balance_off")) {
+    // set by streamhls-tree-first-reduction: keep the explicit reduction tree
+    indent();
+    os << "#pragma HLS expression_balance off\n";
+  }
   // auto funcDirect = getFuncDirective(func);
   // if (!funcDirect)
   //   return;

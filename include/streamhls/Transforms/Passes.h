@@ -50,6 +50,7 @@ std::unique_ptr<Pass> createConvertMemRefsToFIFOsPass(bool parallelize = false);
 std::unique_ptr<Pass> createRemoveRedundantMemRefsPass();
 std::unique_ptr<Pass> createRemoveRedundantOpsPass();
 std::unique_ptr<Pass> createRemoveLoopsOfUnitIterPass();
+std::unique_ptr<Pass> createTreeFirstReductionPass();
 std::unique_ptr<Pass> createConvertToSingleProducerSingleConsumerPass();
 std::unique_ptr<Pass> createLowerSubviewToAffinePass();
 std::unique_ptr<Pass> createConstantFIFOPropogationPass();

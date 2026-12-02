@@ -1,0 +1,369 @@
+{
+ "rel": "polybench/streamhls/2560_DSPs/opt3/k3mm",
+ "history": [
+  {
+   "tag": "it0",
+   "kind": "calibrated",
+   "pred": 96430.0,
+   "csynth": 96563,
+   "dsp": 5781,
+   "bram": 740,
+   "lut": 491166,
+   "model_dsp": "500",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node1",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 3,
+     "x": 38
+    },
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 4,
+     "D": 1,
+     "L": 12,
+     "kk": 4,
+     "x": 55
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 3,
+     "x": 40
+    }
+   ],
+   "adj": {},
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k3mm/it0/polybench/streamhls/2560_DSPs/opt3/k3mm/hls/src/k3mm.cpp"
+  },
+  {
+   "tag": "explore0",
+   "kind": "optimistic",
+   "pred": 80218.0,
+   "csynth": 304091,
+   "dsp": 1257,
+   "bram": 314,
+   "lut": 150417,
+   "model_dsp": "490",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node1",
+     "pred": 2,
+     "meas": 2,
+     "form": "partial",
+     "P": 4,
+     "U": 2,
+     "D": 1,
+     "L": 8,
+     "kk": 24,
+     "x": 95
+    },
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 5,
+     "meas": 3,
+     "form": "partial",
+     "P": 4,
+     "U": 11,
+     "D": 1,
+     "L": 20,
+     "kk": 5,
+     "x": 20
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 4,
+     "meas": 4,
+     "form": "partial",
+     "P": 4,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 10,
+     "x": 40
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    },
+    "1": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    },
+    "2": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k3mm/explore0/polybench/streamhls/2560_DSPs/opt3/k3mm/hls/src/k3mm.cpp"
+  },
+  {
+   "tag": "it1",
+   "kind": "calibrated",
+   "pred": 90046.0,
+   "csynth": 134853,
+   "dsp": 3931,
+   "bram": 740,
+   "lut": 341632,
+   "model_dsp": "500",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node1",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 3,
+     "x": 38
+    },
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 1,
+     "meas": 2,
+     "form": "partial",
+     "P": 4,
+     "U": 4,
+     "D": 1,
+     "L": 4,
+     "kk": 14,
+     "x": 55
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 3,
+     "x": 40
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    },
+    "1": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    },
+    "2": {
+     "single": 0,
+     "partial": -8,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k3mm/it1/polybench/streamhls/2560_DSPs/opt3/k3mm/hls/src/k3mm.cpp"
+  },
+  {
+   "tag": "it2",
+   "kind": "calibrated",
+   "pred": 90046.0,
+   "csynth": 90172,
+   "dsp": 4981,
+   "bram": 740,
+   "lut": 421612,
+   "model_dsp": "500",
+   "nodes": [
+    {
+     "node": 1,
+     "func": "node1",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 3,
+     "x": 38
+    },
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 8,
+     "U": 4,
+     "D": 1,
+     "L": 8,
+     "kk": 7,
+     "x": 55
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 5,
+     "D": 1,
+     "L": 16,
+     "kk": 3,
+     "x": 40
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    },
+    "1": {
+     "single": 0,
+     "partial": 0,
+     "points": []
+    },
+    "2": {
+     "single": 0,
+     "partial": -4,
+     "points": [
+      {
+       "P": 4,
+       "lvl": 4,
+       "delta": -4
+      }
+     ]
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k3mm/it2/polybench/streamhls/2560_DSPs/opt3/k3mm/hls/src/k3mm.cpp"
+  }
+ ],
+ "final": {
+  "tag": "it2",
+  "kind": "calibrated",
+  "pred": 90046.0,
+  "csynth": 90172,
+  "dsp": 4981,
+  "bram": 740,
+  "lut": 421612,
+  "model_dsp": "500",
+  "nodes": [
+   {
+    "node": 1,
+    "func": "node1",
+    "pred": 1,
+    "meas": 1,
+    "form": "partial",
+    "P": 16,
+    "U": 5,
+    "D": 1,
+    "L": 16,
+    "kk": 3,
+    "x": 38
+   },
+   {
+    "node": 2,
+    "func": "node2",
+    "pred": 1,
+    "meas": 1,
+    "form": "partial",
+    "P": 8,
+    "U": 4,
+    "D": 1,
+    "L": 8,
+    "kk": 7,
+    "x": 55
+   },
+   {
+    "node": 0,
+    "func": "node3",
+    "pred": 1,
+    "meas": 1,
+    "form": "partial",
+    "P": 16,
+    "U": 5,
+    "D": 1,
+    "L": 16,
+    "kk": 3,
+    "x": 40
+   }
+  ],
+  "adj": {
+   "0": {
+    "single": 0,
+    "partial": 0,
+    "points": []
+   },
+   "1": {
+    "single": 0,
+    "partial": 0,
+    "points": []
+   },
+   "2": {
+    "single": 0,
+    "partial": -4,
+    "points": [
+     {
+      "P": 4,
+      "lvl": 4,
+      "delta": -4
+     }
+    ]
+   }
+  },
+  "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_k3mm/it2/polybench/streamhls/2560_DSPs/opt3/k3mm/hls/src/k3mm.cpp"
+ },
+ "adj": {
+  "0": {
+   "single": 0,
+   "partial": 0,
+   "points": []
+  },
+  "1": {
+   "single": 0,
+   "partial": 0,
+   "points": []
+  },
+  "2": {
+   "single": 0,
+   "partial": -4,
+   "points": [
+    {
+     "P": 4,
+     "lvl": 4,
+     "delta": -4
+    }
+   ]
+  }
+ }
+}

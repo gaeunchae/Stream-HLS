@@ -72,6 +72,10 @@ struct StreamHLSKernelPipelineOptions
   Option<bool> minimizeOnChipBuffers{
       *this, "minimize-on-chip-buffers", llvm::cl::init(false),
       llvm::cl::desc("Minimize on-chip buffers")};
+  Option<bool> treeFirst{
+      *this, "tree-first", llvm::cl::init(false),
+      llvm::cl::desc("Tree-first reduction code generation (streamhls-tree-first-reduction); "
+                     "partial accumulators follow the optimizer's choice (hls.partials)")};
 };
 } // namespace
 
@@ -249,6 +253,9 @@ void streamhls::registerStreamHLSKernelPipeline() {
 
         pm.addPass(streamhls::createCreateDataflowFromAffinePass());
         pm.addPass(mlir::createCanonicalizerPass());
+
+        if (opts.treeFirst)
+          pm.addNestedPass<func::FuncOp>(streamhls::createTreeFirstReductionPass());
 
         // pm.addPass(streamhls::createPipelineInnerLoopsPass());
         // pm.addPass(mlir::createCanonicalizerPass());

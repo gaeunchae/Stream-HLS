@@ -1,0 +1,4 @@
+design,dsp_budget,no_P_rtl,P_rtl,speedup,model_pred,dsp_before,dsp_after,note
+atax Opt5,9024,2199,1394,1.58,1105,1502,1921,within budget; prediction 26% low
+atax Opt5,220,15861,9484,1.67,8034,202,255,OVER the 220 DSP budget
+gesummv Opt3 (codegen P=16 only),2560,2553,877,2.91,624,142,1620,resources not modeled

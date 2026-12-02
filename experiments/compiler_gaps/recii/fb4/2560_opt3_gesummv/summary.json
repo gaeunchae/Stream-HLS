@@ -1,0 +1,261 @@
+{
+ "rel": "polybench/streamhls/2560_DSPs/opt3/gesummv",
+ "history": [
+  {
+   "tag": "it0",
+   "kind": "calibrated",
+   "pred": 1598.0,
+   "csynth": 885,
+   "dsp": 1620,
+   "bram": 0,
+   "lut": 128819,
+   "model_dsp": "200",
+   "nodes": [
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 2,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 20,
+     "kk": 2,
+     "x": 25
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 2,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 20,
+     "kk": 2,
+     "x": 25
+    }
+   ],
+   "adj": {},
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_gesummv/it0/polybench/streamhls/2560_DSPs/opt3/gesummv/hls/src/gesummv.cpp"
+  },
+  {
+   "tag": "it1",
+   "kind": "calibrated",
+   "pred": 799.0,
+   "csynth": 885,
+   "dsp": 1620,
+   "bram": 0,
+   "lut": 128819,
+   "model_dsp": "200",
+   "nodes": [
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 16,
+     "kk": 2,
+     "x": 25
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 16,
+     "kk": 2,
+     "x": 25
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": -4,
+     "points": []
+    },
+    "2": {
+     "single": 0,
+     "partial": -4,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_gesummv/it1/polybench/streamhls/2560_DSPs/opt3/gesummv/hls/src/gesummv.cpp"
+  },
+  {
+   "tag": "explore1",
+   "kind": "optimistic",
+   "pred": 649.0,
+   "csynth": 4597,
+   "dsp": 230,
+   "bram": 0,
+   "lut": 25501,
+   "model_dsp": "200",
+   "nodes": [
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 8,
+     "meas": 7,
+     "form": "partial",
+     "P": 2,
+     "U": 10,
+     "D": 1,
+     "L": 16,
+     "kk": 13,
+     "x": 25
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 8,
+     "meas": 7,
+     "form": "partial",
+     "P": 2,
+     "U": 10,
+     "D": 1,
+     "L": 16,
+     "kk": 13,
+     "x": 25
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": -4,
+     "points": []
+    },
+    "2": {
+     "single": 0,
+     "partial": -4,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_gesummv/explore1/polybench/streamhls/2560_DSPs/opt3/gesummv/hls/src/gesummv.cpp"
+  },
+  {
+   "tag": "it2",
+   "kind": "calibrated",
+   "pred": 799.0,
+   "csynth": 885,
+   "dsp": 1620,
+   "bram": 0,
+   "lut": 128819,
+   "model_dsp": "200",
+   "nodes": [
+    {
+     "node": 2,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 14,
+     "kk": 2,
+     "x": 25
+    },
+    {
+     "node": 0,
+     "func": "node3",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 10,
+     "D": 1,
+     "L": 14,
+     "kk": 2,
+     "x": 25
+    }
+   ],
+   "adj": {
+    "0": {
+     "single": 0,
+     "partial": -6,
+     "points": []
+    },
+    "2": {
+     "single": 0,
+     "partial": -6,
+     "points": []
+    }
+   },
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_gesummv/it2/polybench/streamhls/2560_DSPs/opt3/gesummv/hls/src/gesummv.cpp"
+  }
+ ],
+ "final": {
+  "tag": "it2",
+  "kind": "calibrated",
+  "pred": 799.0,
+  "csynth": 885,
+  "dsp": 1620,
+  "bram": 0,
+  "lut": 128819,
+  "model_dsp": "200",
+  "nodes": [
+   {
+    "node": 2,
+    "func": "node2",
+    "pred": 1,
+    "meas": 1,
+    "form": "partial",
+    "P": 16,
+    "U": 10,
+    "D": 1,
+    "L": 14,
+    "kk": 2,
+    "x": 25
+   },
+   {
+    "node": 0,
+    "func": "node3",
+    "pred": 1,
+    "meas": 1,
+    "form": "partial",
+    "P": 16,
+    "U": 10,
+    "D": 1,
+    "L": 14,
+    "kk": 2,
+    "x": 25
+   }
+  ],
+  "adj": {
+   "0": {
+    "single": 0,
+    "partial": -6,
+    "points": []
+   },
+   "2": {
+    "single": 0,
+    "partial": -6,
+    "points": []
+   }
+  },
+  "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/2560_opt3_gesummv/it2/polybench/streamhls/2560_DSPs/opt3/gesummv/hls/src/gesummv.cpp"
+ },
+ "adj": {
+  "0": {
+   "single": 0,
+   "partial": -6,
+   "points": []
+  },
+  "2": {
+   "single": 0,
+   "partial": -6,
+   "points": []
+  }
+ }
+}

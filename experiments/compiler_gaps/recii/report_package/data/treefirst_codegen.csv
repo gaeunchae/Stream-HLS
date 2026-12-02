@@ -1,0 +1,9 @@
+design,opt_level,dsp_budget,original_ii,original_cycles,treefirst_ii,treefirst_cycles,cycles_kind,note
+mvt,Opt5,9024,2,555,1,307,RTL,artifact design; est. clock 4.91 -> 2.39 ns
+gemm,Opt3,2560,16,384019,4,96056,csynth,
+k2mm,Opt3,2560,16,574614,4,143742,csynth,
+k3mm,Opt3,2560,16,1276845,4,319297,csynth,
+bicg,Opt3,2560,16,17079,4,4310,csynth,
+gesummv,Opt3,2560,16,10030,4,2553,RTL,
+atax,Opt3,2560,16,18152,4,5384,csynth,
+mvt,Opt3,2560,16,10655,4,3172,csynth,

@@ -1,0 +1,97 @@
+{
+ "rel": "transformers/opt5/FeedForward",
+ "history": [
+  {
+   "tag": "it0",
+   "kind": "calibrated",
+   "pred": 65550.0,
+   "csynth": 65645,
+   "dsp": 3648,
+   "bram": 896,
+   "lut": 289470,
+   "model_dsp": "512",
+   "nodes": [
+    {
+     "node": 4,
+     "func": "node2",
+     "pred": 1,
+     "meas": 1,
+     "form": "tree",
+     "P": 1,
+     "U": 4,
+     "D": 16,
+     "L": 6,
+     "kk": 64,
+     "x": 64
+    },
+    {
+     "node": 0,
+     "func": "node5",
+     "pred": 1,
+     "meas": 1,
+     "form": "partial",
+     "P": 16,
+     "U": 8,
+     "D": 1,
+     "L": 16,
+     "kk": 1,
+     "x": 16
+    }
+   ],
+   "adj": {},
+   "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/transformers_opt5_FeedForward/it0/transformers/opt5/FeedForward/hls/src/FeedForward.cpp"
+  }
+ ],
+ "final": {
+  "tag": "it0",
+  "kind": "calibrated",
+  "pred": 65550.0,
+  "csynth": 65645,
+  "dsp": 3648,
+  "bram": 896,
+  "lut": 289470,
+  "model_dsp": "512",
+  "nodes": [
+   {
+    "node": 4,
+    "func": "node2",
+    "pred": 1,
+    "meas": 1,
+    "form": "tree",
+    "P": 1,
+    "U": 4,
+    "D": 16,
+    "L": 6,
+    "kk": 64,
+    "x": 64
+   },
+   {
+    "node": 0,
+    "func": "node5",
+    "pred": 1,
+    "meas": 1,
+    "form": "partial",
+    "P": 16,
+    "U": 8,
+    "D": 1,
+    "L": 16,
+    "kk": 1,
+    "x": 16
+   }
+  ],
+  "adj": {},
+  "src": "/home/gaeunchae/Stream-HLS/experiments/compiler_gaps/recii/fb4/transformers_opt5_FeedForward/it0/transformers/opt5/FeedForward/hls/src/FeedForward.cpp"
+ },
+ "adj": {
+  "0": {
+   "single": 0,
+   "partial": 0,
+   "points": []
+  },
+  "4": {
+   "single": 0,
+   "partial": 0,
+   "points": []
+  }
+ }
+}
