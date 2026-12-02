@@ -2052,8 +2052,8 @@ void ModuleEmitter::emitArrayDirectives(Value memref) {
   auto type = memref.getType().cast<MemRefType>();
 
   // partial accumulators (streamhls-tree-first-reduction): the true distance of
-  // the loop-carried dependence is P, which HLS cannot derive once the
-  // accumulator is partitioned across lanes
+  // the loop-carried dependence is P * D (set by the pass as hls.dep_distance),
+  // which HLS cannot derive once the accumulator is partitioned across lanes
   if (auto def = memref.getDefiningOp())
     if (auto dist = def->getAttrOfType<IntegerAttr>("hls.dep_distance")) {
       indent();

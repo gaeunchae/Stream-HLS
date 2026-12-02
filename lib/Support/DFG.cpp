@@ -1523,6 +1523,29 @@ static uint64_t getForLoopII(AffineForOp forOp, SmallVectorImpl<unsigned>&permMa
 // STREAMHLS_FIX_SOLUTION file with `name = value` lines (b*/u* variables, as
 //                        dumped to <model>.mod.out by the solver calls); they
 //                        are fixed before solving, to score a given design.
+// STREAMHLS_RECII_P      1: partial accumulators P become optimizer variables
+//                        (mode 2 only); STREAMHLS_RECII_PMAX: largest P (16).
+// STREAMHLS_RECII_NODE_ADJ per-node latency corrections from synthesis
+//                        feedback (see recNodeAdjOf below).
+// STREAMHLS_DSP_LEGACY   1: the older DSP accounting that some FPGA'25 artifact
+//                        designs were sized with (needed to reproduce them).
+// STREAMHLS_DISPLAY_PRECISION0 1: print exact integers in the solver output.
+//
+// Flow through this file:
+//  1. populateNodeInfo -> collectRecurrences: find the accumulations of every
+//     node (store of op(load(M[idx]), ...) to M[idx]) and the loops that do not
+//     index the store (reduction loops).
+//  2. Permutation-only models (no unrolling): NodeInfo::II = numericRecII with
+//     u = 1 for every loop order.
+//  3. Tiled models (parallelization / combined): declareRecurrenceVariables
+//     adds the integer II variables ii<n>_<p> with ii * D (* P) >= L(U) and
+//     the partial-accumulator variables; the time equations use IIExpr.
+//  4. After solve: readPartials reads ii<n>_<p> and rp<n>; applyNode-
+//     Parallelization / applyCombinedOptimization tag the pipelined loop with
+//     `hls.partials` and print a `recii-node {json}` line per node
+//     (reportNodeDesign), which the synthesis feedback loop compares with
+//     csynth. The streamhls-tree-first-reduction pass then generates the code
+//     that this model scores.
 //===----------------------------------------------------------------------===//
 static int envInt(const char *name, int dflt) {
   const char *e = getenv(name);
@@ -1606,7 +1629,8 @@ static unsigned recPartialLat() {
 // L = partial_lat + partial_lvl_lat * ceil(log2 U) (+ guard extra)
 static unsigned recPartialLvlLat() { return recKnob("STREAMHLS_RECII_PLVL", recCalib().partialLvlLat, 0); }
 static unsigned recGuardExtra() { return recKnob("STREAMHLS_RECII_GEXTRA", recCalib().guardExtra, 0); }
-// Per-node corrections learned from synthesis (streamhls_feedback.py):
+// Per-node corrections learned from synthesis
+// (experiments/compiler_gaps/recii/autocal/feedback4.py):
 // STREAMHLS_RECII_NODE_ADJ = JSON {"<node id>": {"single": d, "partial": d}},
 // added to the loop-carried latency of that node (P = 1 / P > 1 forms).
 // "points": [{"P": p, "lvl": ceil(log2 U), "delta": d}] are corrections that
@@ -2284,6 +2308,22 @@ static void addConstraint(std::stringstream& perfModel, std::string name, std::s
 
 // Declare the recurrence-bounded II variables ii<n>_<p> of the tiled models
 // (x/u variables exist) and point every NodeInfo::IIExpr at them.
+//
+// AMPL names (n = node id, a = recurrence index, r = loop, p = loop order):
+//   ii<n>_<p>      II of node n in loop order p (integer, 1 .. maxL)
+//   rl<n>_<a>      mode 1: tree levels ceil(log2(U+1)), one-hot rz<n>_<a>_<k>
+//   ri<n>_<r>      1 iff reduction loop r still iterates (x > 1)
+//   rp<n>          partial accumulators P = 2^j, one-hot rpz<n>_<j>
+//   rk<n>_<r>      kk = ceil(x / P) passes of the strip-mined loop r;
+//                  rg<n>_<r> = 1 iff the last pass is guarded (kk * P > x)
+//   rq<n>_<a>      P > 1: ceil(log2 U) of the U-input tree, one-hot rqz
+//   ry<n>_<i>      1 iff the node sits at synthesis design point i (P, level)
+//   rw<...>        1 iff D >= 2 is possible (memory read-modify-write)
+//   DSPm<n>        DSPs of the final P-way merge
+// Steps per node: (1) tree-level variables, (2) "loop iterates" indicators,
+// (3) partial-accumulator variables, padding, levels, design-point
+// corrections and merge DSPs, (4) per loop order, the constraints
+// ii * D (* P) >= L and the padded trip kk * P in the time equations.
 static void declareRecurrenceVariables(std::stringstream &perfModel, DFG &dfg,
                                        unsigned tilingLimit) {
   if (recModel() == 0) return;
@@ -2297,6 +2337,9 @@ static void declareRecurrenceVariables(std::stringstream &perfModel, DFG &dfg,
     SmallVector<uint64_t, 4> xlb;
     for (auto ub : node.loopTrips)
       xlb.push_back(tilingLimit > ub ? ub : tilingLimit);
+    // (1) per recurrence: tree levels on the loop-carried path ("1" in mode 2,
+    // where the tree is outside the recurrence) and the largest L, used as the
+    // big-M of the conditional constraints below
     SmallVector<std::string, 1> lvlNames;
     uint64_t maxL = 1;
     for (auto recPair : llvm::enumerate(node.recs)) {
@@ -2328,7 +2371,8 @@ static void declareRecurrenceVariables(std::stringstream &perfModel, DFG &dfg,
       addConstraint(perfModel, "c_" + lvl + "_cap", U.str() + " + 1", cap.str(), "<=");
       lvlNames.push_back(lvl);
     }
-    // indicator "loop r iterates" for reduction loops that may be fully unrolled
+    // (2) indicator "loop r iterates" for reduction loops that may be fully
+    // unrolled (a fully unrolled loop puts no recurrence constraint on ii)
     std::map<unsigned, std::string> iterInd;
     for (auto &rec : node.recs)
       for (auto r : rec.redLoops)
@@ -2341,7 +2385,7 @@ static void declareRecurrenceVariables(std::stringstream &perfModel, DFG &dfg,
                         "1 + " + std::to_string(node.loopTrips[r] - 1) + " * " + z, "<=");
           iterInd[r] = z;
         }
-    // partial accumulators (search-space extension)
+    // (3) partial accumulators (search-space extension, STREAMHLS_RECII_P)
     std::string Pv = "1";
     std::map<unsigned, std::string> padKK, padG;  // per addf reduction loop
     std::map<unsigned, std::string> partLvl;      // per recurrence: ceil(log2 U)
@@ -2455,8 +2499,9 @@ static void declareRecurrenceVariables(std::stringstream &perfModel, DFG &dfg,
                       "2 * (" + Pv + " - 1)" + (cnt ? " * " + lanes.str() : ""), "==");
       }
     }
-    // with partial accumulators the accumulator lives in memory and the
-    // loop-carried path is longer (calibrated partial_lat); P = 1 keeps opLat
+    // (4) recurrence constraints per loop order.
+    // With partial accumulators the accumulator lives in memory and the
+    // loop-carried path is longer (calibrated partial_lat); P = 1 keeps opLat.
     unsigned pLat = recPartials() ? recPartialLat() : 0;
     unsigned mLat = recMemLat();
     maxL += mLat + std::max(0, std::max(recNodeAdj(node.id, false), recNodeAdj(node.id, true)));

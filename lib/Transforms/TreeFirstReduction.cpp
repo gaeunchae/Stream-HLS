@@ -31,6 +31,40 @@
  *  - c0 holds only at the first and c1 only at the last iteration of the
  *    reduction point loops (checked by enumerating the condition operands);
  *  - every stream read in the loop body is indexed by all reduction point loops.
+ *
+ * Partial accumulators (P > 1). When the recurrence distance D (pipeline
+ * iterations between two updates of one accumulator element) is still below
+ * the latency of that one add, the pass also splits the accumulator into P
+ * partial accumulators. The innermost pipelined reduction loop r* (trip X) is
+ * strip-mined into kk (ceil(X/P) passes) and p (P lanes, kept in order, the
+ * last pass guarded when P does not divide X), and the update becomes
+ *
+ *   acc2[idx][p] = (kk == 0 ? init : acc2[idx][p]) + s;   // distance P * D
+ *   fin[idx][p]  = acc2[idx][p];                          // shadow copy
+ *   if (last) out.write(sum over p of fin[idx][p]);       // P-way merge tree
+ *
+ *  - P comes from the optimizer (`hls.partials` on the pipelined loop, set by
+ *    the DFG cost model under STREAMHLS_RECII_P); without it, the
+ *    `partial-latency` option picks the smallest power of two with
+ *    P * D >= latency.
+ *  - The P dim is the innermost, unpartitioned dim of acc2, and acc2 gets
+ *    `hls.dep_distance` = P * D, emitted as an HLS dependence pragma: HLS cannot
+ *    derive the distance itself once the accumulator is partitioned across
+ *    lanes (measured II 6 instead of 1).
+ *  - The merge reads the shadow copy `fin` (P dim fully partitioned, no
+ *    pragma), so that HLS still orders it after the latest updates; merging
+ *    from acc2 under the pragma gave wrong RTL results.
+ *  - Accumulator contraction: when every loop above r* is a non-reduction
+ *    (output tile) loop, an output tile is fully reduced before those loops
+ *    advance, so acc2/fin are indexed without their IVs and sized for the
+ *    outputs in flight only (k3mm: 7,680 -> 740 BRAM).
+ *
+ * Code map: analyze() checks one pipelined loop and fills a Candidate;
+ * stripMine() splits r* for P > 1; rewrite() emits the product slice for every
+ * reduction iteration, the balanced tree (treeSum), the single accumulator
+ * update and the final merge. Attributes read: `hls.partials`. Attributes
+ * written: `hls.expression_balance_off` (function), `hls.dep_distance`
+ * (accumulator alloc); both are turned into pragmas by EmitVivadoHLS.cpp.
  */
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -138,6 +172,8 @@ static IntegerSet substituteSet(AffineIfOp ifOp, const DenseMap<Value, int64_t> 
   return set.replaceDimsAndSymbols(dimRepl, {}, next, 0);
 }
 
+// One pipelined accumulation loop accepted by analyze(), with everything
+// rewrite() needs.
 struct Candidate {
   AffineForOp pipe;
   SmallVector<AffineForOp> points;  // perfectly nested loops inside `pipe`
@@ -161,6 +197,12 @@ struct Candidate {
   bool contract = false;
 };
 
+// Check the preconditions listed at the top of the file for the pipelined
+// loop `pipe` and fill `c`: the perfectly nested point loops, the accumulation
+// (load, addf, store), the init/final conditionals, the reduction loops, and,
+// if partial accumulators apply, r*, P, D and whether the storage can be
+// contracted. Returns false (loop left unchanged) when a check fails or there
+// is nothing to do (U = 1 and P = 1).
 static bool analyze(AffineForOp pipe, Candidate &c, unsigned partialLatency, unsigned maxPartials,
                     unsigned partialThreshold) {
   c.pipe = pipe;
@@ -369,8 +411,9 @@ static bool analyze(AffineForOp pipe, Candidate &c, unsigned partialLatency, uns
   return true;
 }
 
-// Strip-mine r* into kk (0..X/P) and p (0..P), p directly inside kk, so the
-// iteration order is unchanged; uses of r* become kk*P + p. Returns
+// Strip-mine r* into kk (0..ceil(X/P)) and p (0..P), p directly inside kk, so
+// the iteration order is unchanged; uses of r* become kk*P + p, and the body is
+// guarded by kk*P + p < X when P does not divide X. Returns
 // {p IV, kk*P + p, kk*P}.
 static std::tuple<Value, Value, Value> stripMine(Candidate &c) {
   auto r = c.rstar;
@@ -456,6 +499,7 @@ static int64_t affineMax(AffineExpr e, ArrayRef<int64_t> ub) {
   return -1;
 }
 
+// Sum `vals` as a balanced pairwise tree of addf (ceil(log2 n) levels).
 static Value treeSum(OpBuilder &b, Location loc, SmallVector<Value> vals) {
   while (vals.size() > 1) {
     SmallVector<Value> next;
@@ -468,6 +512,11 @@ static Value treeSum(OpBuilder &b, Location loc, SmallVector<Value> vals) {
   return vals.front();
 }
 
+// Replace the point loops of `c` by: the non-reduction point loops (original
+// order), one copy of the product slice per reduction iteration (fully
+// unrolled, innermost reduction loop varying fastest), a balanced tree over
+// the products, one accumulator update (init on the first iteration), and the
+// final block (with a P-way merge when P > 1).
 static void rewrite(Candidate &c, bool depPragma) {
   Value pIV, rFull, rBase;
   if (c.P > 1)
@@ -571,13 +620,12 @@ static void rewrite(Candidate &c, bool depPragma) {
                                          alloc.getAlignmentAttr());
     acc = na.getResult();
     if (depPragma) {
-      // `acc` is accessed only by the recurrence load/store pair, whose true
-      // distance is P; the final merge reads a shadow copy `fin` (written every
-      // iteration, P dim fully partitioned, no pragma) so that HLS still orders
-      // it after the recent updates (merge from `acc` under the pragma: wrong
-      // RTL results, measured)
-      // the p loop sits outside the D loops below r*: one partial is updated
-      // again P * D pipeline iterations later
+      // `acc` is accessed only by the recurrence load/store pair. The p loop
+      // sits outside the D loops below r*, so one partial is updated again
+      // P * D pipeline iterations later: that is the true distance. The final
+      // merge reads a shadow copy `fin` (written every iteration, P dim fully
+      // partitioned, no pragma) so that HLS still orders it after the recent
+      // updates (merging from `acc` under the pragma gave wrong RTL results).
       na->setAttr("hls.dep_distance", ab.getI64IntegerAttr(c.P * c.D));
       fin = ab.create<memref::AllocOp>(alloc.getLoc(), partialType(accBase, c.P, true),
                                        alloc.getAlignmentAttr()).getResult();
@@ -668,6 +716,9 @@ static void rewrite(Candidate &c, bool depPragma) {
         alloc->erase();
 }
 
+// Pass driver: every loop with a pipeline directive in the function is a
+// candidate; accepted ones are rewritten, then the constant IVs are folded
+// into the affine maps of the new ops.
 struct TreeFirstReduction : public TreeFirstReductionBase<TreeFirstReduction> {
   void runOnOperation() override {
     auto func = getOperation();
