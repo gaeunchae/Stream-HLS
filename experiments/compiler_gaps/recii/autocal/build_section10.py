@@ -19,7 +19,8 @@ p1 = open(f'{A}/section10_draft.md').read()
 p2 = open(f'{A}/section10_part2.md').read()
 p2 = p2.replace('TABLE_PLACEHOLDER', table).replace('RTL_RATIOS', ratio_s).replace('ATAX9024_RTL', a9s)
 p2 = p2.replace('RTL 1,393, 예측 1,287.', '')
-pending = [n for n in ('2560_opt3_gemm_fbfinal4', '2560_opt3_k2mm_fbfinal4', '2560_opt3_k3mm_fbfinal4', '2560_opt5_k3mm_fbfinal')
+pending = [n for n in ('2560_opt3_gemm_fbfinal4', '2560_opt3_k2mm_fbfinal4', '2560_opt3_k3mm_fbfinal4', '2560_opt5_k3mm_fbfinal',
+                                 'transformers_opt5_FeedForward_fbfinal4')
            if not res.get(n, {}).get('cosim_lat')]
 status = ('- 모든 최종 설계의 측정이 끝났다.' if not pending else
           '- cosim 진행 중(표의 빈 RTL 칸): ' + ', '.join(pending) + '. Opt3 설계는 csynth ≈ RTL이라 결론은 바뀌지 않는다.')

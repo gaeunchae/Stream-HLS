@@ -10,10 +10,20 @@ R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 H = f'{R}/hls'
 
 
+# Lines whose order the compiler does not fix: function parameters (the order of stream
+# arguments varies between runs on the same input) and per-array directives.
+_REORDERABLE = re.compile(r'^((hls::stream<[^>]*>|float|double|int|bool|ap_\w+(<[^>]*>)?) v(\[\d+\])*,?'
+                          r'|#pragma HLS (array_partition|interface|stream|bind_storage|dependence)\b.*)$')
+
+
 def norm(path):
-    t = open(path).read()
-    t = re.sub(r'\bv\d+\b', 'v', t)
-    return hashlib.sha1(re.sub(r'\s+', ' ', re.sub(r'//.*', '', t)).encode()).hexdigest()
+    """Hash of the HLS C++ up to value names and the order of parameters / array directives;
+    loops, statements and loop directives keep their order."""
+    t = re.sub(r'\bv\d+\b', 'v', re.sub(r'//.*', '', open(path).read()))
+    lines = [l for l in (re.sub(r'\s+', ' ', l).strip() for l in t.splitlines()) if l]
+    fixed = [l for l in lines if not _REORDERABLE.match(l)]
+    loose = sorted(l for l in lines if _REORDERABLE.match(l))
+    return hashlib.sha1(('\n'.join(fixed) + '\n--\n' + '\n'.join(loose)).encode()).hexdigest()
 
 
 def main():
@@ -38,6 +48,15 @@ def main():
         r = res.get(v)
         return int(r[key]) if r and r.get(key) else None
 
+    def rtl_var(v):
+        # RTL of variant v, or of another variant with the same C++ (e.g. a duplicate cosim not run)
+        r = lat(v, 'cosim_lat')
+        if r is None and v:
+            for src in glob.glob(f'{H}/{v}/src/*.cpp'):
+                if not src.endswith('_tb.cpp'):
+                    r = rtl_of(src)[0]
+        return r
+
     f = lambda x: '' if x is None else f'{x:,.0f}'
     out = ['| design | original (2025.1) csynth / RTL | tree-first P=1 csynth / RTL | first calibrated choice: pred / csynth | '
            '**final: pred / csynth / RTL** | RTL/pred | final DSP / BRAM | steps |',
@@ -55,8 +74,8 @@ def main():
             res_s = f"{fin['dsp']} / {fin.get('bram')}"
         else:
             fin_s, ratio, res_s = 'no consistent design', '', ''
-        out.append(f"| {tag} | {f(lat(base, 'csynth_lat'))} / {f(lat(base, 'cosim_lat'))} | "
-                   f"{f(lat(tf, 'csynth_lat'))} / {f(lat(tf, 'cosim_lat'))} | {f(h0['pred'])} / {f(h0['csynth'])} | "
+        out.append(f"| {tag} | {f(lat(base, 'csynth_lat'))} / {f(rtl_var(base))} | "
+                   f"{f(lat(tf, 'csynth_lat'))} / {f(rtl_var(tf))} | {f(h0['pred'])} / {f(h0['csynth'])} | "
                    f"{fin_s} | {ratio} | {res_s} | {len(s['history'])} |")
     text = '\n'.join(out)
     print(text)

@@ -195,7 +195,7 @@ co-simulation).
   II 4 instead of 16 (3.4–4.0× fewer csynth cycles).
 - Automated flow (calibration + feedback), 12 designs: predicted II equals the synthesized
   II for every node; all designs fit the device; predicted cycles are within 0–10% of RTL
-  for the 11 designs co-simulated so far (FeedForward co-simulation is running).
+  for all 12 (RTL / predicted 1.00–1.10).
   atax@220 1.15× within its DSP budget, atax@9024 1.58×, Opt3 designs 1.6–3.5× over
   tree-first alone.
 

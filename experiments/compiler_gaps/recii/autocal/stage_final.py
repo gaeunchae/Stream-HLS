@@ -13,10 +13,20 @@ R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 H = f'{R}/hls'
 
 
+# Lines whose order the compiler does not fix: function parameters (the order of stream
+# arguments varies between runs on the same input) and per-array directives.
+_REORDERABLE = re.compile(r'^((hls::stream<[^>]*>|float|double|int|bool|ap_\w+(<[^>]*>)?) v(\[\d+\])*,?'
+                          r'|#pragma HLS (array_partition|interface|stream|bind_storage|dependence)\b.*)$')
+
+
 def norm(path):
-    t = open(path).read()
-    t = re.sub(r'\bv\d+\b', 'v', t)
-    return hashlib.sha1(re.sub(r'\s+', ' ', re.sub(r'//.*', '', t)).encode()).hexdigest()
+    """Hash of the HLS C++ up to value names and the order of parameters / array directives;
+    loops, statements and loop directives keep their order."""
+    t = re.sub(r'\bv\d+\b', 'v', re.sub(r'//.*', '', open(path).read()))
+    lines = [l for l in (re.sub(r'\s+', ' ', l).strip() for l in t.splitlines()) if l]
+    fixed = [l for l in lines if not _REORDERABLE.match(l)]
+    loose = sorted(l for l in lines if _REORDERABLE.match(l))
+    return hashlib.sha1(('\n'.join(fixed) + '\n--\n' + '\n'.join(loose)).encode()).hexdigest()
 
 
 def tag_of(rel):
