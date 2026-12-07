@@ -31,7 +31,8 @@ Stream-HLS(FPGA'25)의 cost model은 II를 고정 규칙(4 아니면 1)으로 �
 
 ## 2. 재현 (T1)
 
-- 원래 모델 재실행 예측이 아티팩트와 일치: **83/88** (나머지 5개는 0.002–2% 차이, 1개는 20분 시간제한).
+- 원래 모델 재실행 예측이 아티팩트와 일치: **83/89** (나머지 6개는 0.002–2.3% 차이이고, 그중 MultiHeadSelfAttention1 Opt4/Opt5 2개는
+  아티팩트 실행과 우리 실행 모두 20분 solver 시간제한에서 멈춘다).
 - **아티팩트 버전 차이 발견**: 89개 중 41개(CNN/MLP/transformer/synthetic 전부 + PolyBench 2560의 atax/bicg/gesummv/k3mm/mvt Opt3–5)는
   공개 코드와 다른 DSP 계산(reduction lane당 1, 연산 계수 없음)으로 만들어졌다. `STREAMHLS_DSP_LEGACY=1`로 되살렸고,
   `repro_all.py --legacy-auto`가 아티팩트 .mod를 보고 설계별로 자동 판별한다.
